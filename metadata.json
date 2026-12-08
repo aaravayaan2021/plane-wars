@@ -1,0 +1,6 @@
+{
+  "name": "Plane Wars",
+  "description": "3D aerial combat base-defense game where you pilot an interceptor jet against waves of enemy aircraft.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
