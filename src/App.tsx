@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { TacticalHud } from './components/TacticalHud';
 import { PlaneWarsEngine } from './game/PlaneWarsEngine';
 import { GameMode, HudState } from './game/types';
+import { PokiSdkHelper } from './game/pokiSdk';
 
 const INITIAL_HUD: HudState = {
   phase: 'menu',
@@ -58,6 +59,7 @@ export default function App() {
   const [muted, setMuted] = useState(false);
 
   useEffect(() => {
+    PokiSdkHelper.init();
     const container = mountRef.current;
     if (!container) return;
 
@@ -71,6 +73,16 @@ export default function App() {
       engineRef.current = null;
     };
   }, []);
+
+  const prevPhaseRef = useRef(hud.phase);
+  useEffect(() => {
+    if (prevPhaseRef.current !== 'gameover' && hud.phase === 'gameover') {
+      PokiSdkHelper.commercialBreak(() => {
+        console.log("Poki commercial break completed.");
+      });
+    }
+    prevPhaseRef.current = hud.phase;
+  }, [hud.phase]);
 
   const handleStartGame = (mode: GameMode) => {
     engineRef.current?.startNewGame(mode);
