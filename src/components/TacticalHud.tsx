@@ -1,16 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
   Crosshair,
   Pause,
   Play,
   RotateCcw,
   Shield,
   Trophy,
+  Users,
   Volume2,
   VolumeX,
-  ChevronDown,
-  ChevronUp,
-  ArrowUp,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { GameMode, HudState } from '../game/types';
 
@@ -19,6 +25,7 @@ interface TacticalHudProps {
   muted: boolean;
   onToggleMute: () => void;
   onStartGame: (mode: GameMode) => void;
+  onStartMultiplayer: (roomId: string, callsign: string) => void;
   onContinueEndless: () => void;
   onReturnMenu: () => void;
   onTogglePause: () => void;
@@ -33,11 +40,14 @@ const HUD_THEMES = [
   { label: 'AMBER', stroke: 'rgba(251, 191, 36, 0.75)', text: '#fbbf24' },
 ] as const;
 
+const CALLSIGN_KEY = 'plane_wars_callsign_v1';
+
 export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
   hud,
   muted,
   onToggleMute,
   onStartGame,
+  onStartMultiplayer,
   onContinueEndless,
   onReturnMenu,
   onTogglePause,
@@ -48,6 +58,31 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [enemyBoxCollapsed, setEnemyBoxCollapsed] = useState(false);
   const [hudThemeIdx, setHudThemeIdx] = useState(0);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [callsign, setCallsign] = useState(() => {
+    if (typeof window === 'undefined') return 'Viper-1';
+    try {
+      const saved = window.localStorage.getItem(CALLSIGN_KEY);
+      if (saved && saved.trim()) return saved.trim().slice(0, 16);
+    } catch {
+      // Ignore storage errors
+    }
+    return `Pilot-${Math.floor(10 + Math.random() * 89)}`;
+  });
+  const [roomId, setRoomId] = useState(() => {
+    if (typeof window === 'undefined') return 'ALPHA-1';
+    try {
+      const param = new URLSearchParams(window.location.search).get('room');
+      const cleaned = (param ?? '')
+        .toUpperCase()
+        .replace(/[^A-Z0-9-]/g, '')
+        .slice(0, 16);
+      if (cleaned) return cleaned;
+    } catch {
+      // Ignore URL parse errors
+    }
+    return 'ALPHA-1';
+  });
   const [viewport, setViewport] = useState(() => ({
     vw: typeof window !== 'undefined' ? window.innerWidth : 1280,
     vh: typeof window !== 'undefined' ? window.innerHeight : 720,
@@ -60,6 +95,29 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  const handleCallsignChange = (val: string) => {
+    const next = val.slice(0, 16);
+    setCallsign(next);
+    try {
+      window.localStorage.setItem(CALLSIGN_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleCopyInvite = async () => {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('room', hud.multiplayer?.roomId || roomId || 'ALPHA-1');
+      await navigator.clipboard.writeText(url.toString());
+      setCopiedInvite(true);
+      window.setTimeout(() => setCopiedInvite(false), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
 
   const hudTheme = HUD_THEMES[hudThemeIdx];
 
@@ -102,24 +160,28 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
           if (onScreen) {
             const boxSize = Math.max(38, Math.min(92, Math.round(7200 / Math.max(60, t.distance))));
             const shortName =
-              t.kind === 'f16'
-                ? 'F-16'
-                : t.kind === 'bomber'
-                  ? 'Bomber'
-                  : t.kind === 'stealth'
-                    ? 'Stealth'
-                    : 'Scout';
+              t.kind === 'player'
+                ? t.label
+                : t.kind === 'f16'
+                  ? 'F-16'
+                  : t.kind === 'bomber'
+                    ? 'Bomber'
+                    : t.kind === 'stealth'
+                      ? 'Stealth'
+                      : 'Scout';
             const borderColor = t.isLocked
               ? 'border-red-500'
-              : t.kind === 'f16'
-                ? 'border-orange-400'
-                : t.kind === 'bomber'
-                  ? 'border-amber-400'
-                  : 'border-sky-300';
+              : t.kind === 'player'
+                ? 'border-cyan-400'
+                : t.kind === 'f16'
+                  ? 'border-orange-400'
+                  : t.kind === 'bomber'
+                    ? 'border-amber-400'
+                    : 'border-sky-300';
 
             return (
               <div
-                key={t.id}
+                key={t.remoteId ?? t.id}
                 className="absolute top-0 left-0 will-change-transform"
                 style={{
                   transform: `translate3d(${t.screenX}px, ${t.screenY}px, 0) translate(-50%, -50%)`,
@@ -127,7 +189,15 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
               >
                 {/* Label & direction above the box around the enemy plane */}
                 <div className="mb-1 flex items-center justify-center gap-1 whitespace-nowrap bg-slate-950/80 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-slate-100">
-                  <span className={t.isLocked ? 'text-red-400' : 'text-amber-300'}>
+                  <span
+                    className={
+                      t.isLocked
+                        ? 'text-red-400'
+                        : t.kind === 'player'
+                          ? 'text-cyan-300'
+                          : 'text-amber-300'
+                    }
+                  >
                     {shortName}
                   </span>
                   <span className="text-slate-500">·</span>
@@ -150,7 +220,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                 <div className="mx-auto mt-1 h-1 w-12 overflow-hidden bg-slate-950/90">
                   <div
                     className={`h-full ${
-                      t.isLocked ? 'bg-red-500' : 'bg-amber-400'
+                      t.isLocked ? 'bg-red-500' : t.kind === 'player' ? 'bg-cyan-400' : 'bg-amber-400'
                     }`}
                     style={{ width: `${hpPct}%` }}
                   />
@@ -168,7 +238,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
 
           return (
             <div
-              key={t.id}
+              key={t.remoteId ?? t.id}
               className="absolute top-0 left-0 will-change-transform"
               style={{
                 transform: `translate3d(${clampedX}px, ${clampedY}px, 0) translate(-50%, -50%)`,
@@ -180,13 +250,15 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                   style={{ transform: `rotate(${t.relAngleDeg}deg)` }}
                 />
                 <span className="font-semibold text-red-300 whitespace-nowrap">
-                  {t.kind === 'f16'
-                    ? 'F-16'
-                    : t.kind === 'bomber'
-                      ? 'Bomber'
-                      : t.kind === 'stealth'
-                        ? 'Stealth'
-                        : 'Scout'}
+                  {t.kind === 'player'
+                    ? t.label
+                    : t.kind === 'f16'
+                      ? 'F-16'
+                      : t.kind === 'bomber'
+                        ? 'Bomber'
+                        : t.kind === 'stealth'
+                          ? 'Stealth'
+                          : 'Scout'}
                 </span>
                 <span className="font-mono-tabular text-slate-300">
                   {t.distance}m
@@ -259,7 +331,8 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
       )}
 
       {/* Center Screen Aim Circle (Turns RED when aimed at an enemy aircraft) */}
-      {hud.phase === 'playing' && (
+      {hud.phase === 'playing' &&
+        (hud.mode !== 'multiplayer' || hud.multiplayer?.alive !== false) && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div className="relative flex items-center justify-center">
             {hud.cockpitView && (
@@ -475,9 +548,34 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                 </span>
               </div>
             )}
+
+            {/* Incoming Homing Missile Lock Alert */}
+            {hud.incomingMissileWarning && (
+              <div className="absolute -top-11 left-1/2 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded border border-red-500 bg-red-950/92 px-3 py-1 text-xs font-bold tracking-wide text-red-200 shadow-lg">
+                <AlertTriangle className="h-3.5 w-3.5 text-red-400" />
+                <span>MISSILE LOCK — PRESS O FOR FLARES</span>
+              </div>
+            )}
           </div>
         </div>
       )}
+
+      {/* Multiplayer Shot Down Respawn Countdown Overlay */}
+      {hud.phase === 'playing' &&
+        hud.mode === 'multiplayer' &&
+        hud.multiplayer &&
+        !hud.multiplayer.alive && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div className="rounded-xl border border-red-500/60 bg-slate-950/90 px-7 py-5 text-center shadow-2xl">
+              <div className="font-display text-2xl font-bold tracking-wide text-red-400">
+                Jet Shot Down
+              </div>
+              <div className="mt-1.5 font-mono-tabular text-sm text-slate-200">
+                Respawning in {hud.multiplayer.respawnInSec.toFixed(1)}s...
+              </div>
+            </div>
+          </div>
+        )}
 
       {/* TOP BAR: Base Integrity & Wave (Left) | Alerts (Center) | Island Radar & Audio/Pause (Right) */}
       <div className="flex items-start justify-between gap-4 p-4 sm:p-5">
@@ -485,7 +583,56 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
         {hud.phase !== 'menu' ? (
           <div className="pointer-events-auto flex flex-col gap-2.5">
             <div className="min-w-[260px] rounded-lg border border-white/15 bg-slate-950/82 px-4 py-3 text-slate-100">
-              {hud.mode === 'f16' ? (
+              {hud.mode === 'multiplayer' && hud.multiplayer ? (
+                <>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <Users className="h-4 w-4 text-cyan-400" />
+                      <span className="font-display text-sm font-bold tracking-wide text-cyan-200">
+                        Room {hud.multiplayer.roomId}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleCopyInvite}
+                        onMouseDown={(e) => e.preventDefault()}
+                        className="flex items-center gap-1 rounded border border-cyan-400/40 bg-cyan-950/60 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-900/70"
+                        title="Copy invite link to this room"
+                      >
+                        {copiedInvite ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-400" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            <span>Invite</span>
+                          </>
+                        )}
+                      </button>
+                      {hud.multiplayer.connected ? (
+                        <Wifi className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <WifiOff className="h-3.5 w-3.5 text-amber-400" />
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
+                    <span>
+                      {hud.multiplayer.reconnecting
+                        ? 'Reconnecting to server...'
+                        : `${hud.multiplayer.playerCount} Pilot${hud.multiplayer.playerCount === 1 ? '' : 's'} Online`}
+                    </span>
+                    {hud.multiplayer.pingMs !== null && (
+                      <span className="font-mono-tabular text-slate-300">
+                        {hud.multiplayer.pingMs} ms
+                      </span>
+                    )}
+                  </div>
+                </>
+              ) : hud.mode === 'f16' ? (
                 <>
                   <div className="flex items-center justify-between gap-4">
                     <div className="flex items-center gap-2">
@@ -585,26 +732,125 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
               </div>
 
               <div className="mt-2.5 flex items-center gap-2.5 text-xs text-slate-300">
-                <span className="font-semibold text-amber-400">
-                  {hud.mode === 'f16' ? `Duel ${hud.wave}/50` : `Wave ${hud.wave}`}
-                </span>
-                <span className="text-slate-600">·</span>
-                <span className="font-mono-tabular">
-                  {hud.mode === 'f16'
-                    ? `Kills ${hud.kills}/50`
-                    : hud.kills < 80
-                      ? `Kills ${hud.kills}/80`
-                      : `Kills ${hud.kills}`}
-                </span>
-                <span className="text-slate-600">·</span>
-                <span className="font-mono-tabular">
-                  Score: {hud.score.toLocaleString()}
-                </span>
+                {hud.mode === 'multiplayer' && hud.multiplayer ? (
+                  <>
+                    <span className="font-semibold text-cyan-300">
+                      Kills {hud.kills}
+                    </span>
+                    <span className="text-slate-600">·</span>
+                    <span className="font-mono-tabular">
+                      Deaths {hud.multiplayer.deaths}
+                    </span>
+                    <span className="text-slate-600">·</span>
+                    <span className="font-mono-tabular">
+                      Score: {hud.score.toLocaleString()}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-semibold text-amber-400">
+                      {hud.mode === 'f16' ? `Duel ${hud.wave}/50` : `Wave ${hud.wave}`}
+                    </span>
+                    <span className="text-slate-600">·</span>
+                    <span className="font-mono-tabular">
+                      {hud.mode === 'f16'
+                        ? `Kills ${hud.kills}/50`
+                        : hud.kills < 80
+                          ? `Kills ${hud.kills}/80`
+                          : `Kills ${hud.kills}`}
+                    </span>
+                    <span className="text-slate-600">·</span>
+                    <span className="font-mono-tabular">
+                      Score: {hud.score.toLocaleString()}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
 
-            {/* Enemy Box telling where active enemies are */}
-            {hud.phase === 'playing' && (
+            {/* Live Pilots Scoreboard (Multiplayer) OR Enemy Locator Box (Singleplayer) */}
+            {hud.phase === 'playing' && hud.mode === 'multiplayer' && hud.multiplayer ? (
+              <div className="w-[260px] rounded-lg border border-white/15 bg-slate-950/84 px-3.5 py-2.5 text-slate-100">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display text-xs font-bold tracking-wide text-cyan-300">
+                    Pilots Online ({hud.multiplayer.roster.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEnemyBoxCollapsed((v) => !v)}
+                    className="text-[11px] font-medium text-slate-400 hover:text-slate-100"
+                  >
+                    {enemyBoxCollapsed ? 'Show' : 'Hide'}
+                  </button>
+                </div>
+
+                {!enemyBoxCollapsed && (
+                  <div className="mt-2 space-y-1.5">
+                    {hud.multiplayer.roster.map((p) => {
+                      const pHpPct = Math.max(
+                        0,
+                        Math.round((p.hp / p.maxHp) * 100),
+                      );
+                      const indicator = !p.isSelf
+                        ? hud.targetIndicators.find((ti) => ti.remoteId === p.id)
+                        : undefined;
+                      return (
+                        <div
+                          key={p.id}
+                          className={`rounded border px-2 py-1.5 text-xs ${
+                            indicator?.isLocked
+                              ? 'border-red-500/80 bg-red-950/50'
+                              : p.isSelf
+                                ? 'border-cyan-400/50 bg-cyan-950/35'
+                                : 'border-white/10 bg-slate-900/70'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {indicator ? (
+                                <ArrowUp
+                                  className={`h-3.5 w-3.5 shrink-0 ${
+                                    indicator.isLocked ? 'text-red-400' : 'text-cyan-300'
+                                  }`}
+                                  style={{ transform: `rotate(${indicator.relAngleDeg}deg)` }}
+                                />
+                              ) : null}
+                              <span className="truncate font-semibold text-slate-100">
+                                {p.name} {p.isSelf ? '(You)' : ''}
+                              </span>
+                            </div>
+                            <span className="font-mono-tabular shrink-0 text-[11px] text-slate-300">
+                              {p.kills}K / {p.deaths}D
+                              {indicator ? ` · ${indicator.distance}m` : ''}
+                            </span>
+                          </div>
+                          <div className="mt-1 h-1 w-full overflow-hidden bg-slate-800">
+                            <div
+                              className={`h-full ${
+                                !p.alive
+                                  ? 'bg-slate-600'
+                                  : p.isSelf
+                                    ? 'bg-cyan-400'
+                                    : indicator?.isLocked
+                                      ? 'bg-red-500'
+                                      : 'bg-amber-400'
+                              }`}
+                              style={{ width: `${p.alive ? pHpPct : 0}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {hud.multiplayer.roster.length <= 1 && (
+                      <div className="rounded border border-cyan-500/25 bg-cyan-950/30 px-2 py-1.5 text-[11px] text-cyan-200">
+                        Waiting for another pilot — click Invite or open a second tab with Room{' '}
+                        <span className="font-mono-tabular font-bold">{hud.multiplayer.roomId}</span>.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : hud.phase === 'playing' ? (
               <div className="w-[260px] rounded-lg border border-white/15 bg-slate-950/84 px-3.5 py-2.5 text-slate-100">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-display text-xs font-bold tracking-wide text-red-400">
@@ -697,7 +943,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                   </div>
                 )}
               </div>
-            )}
+            ) : null}
 
             {/* Allied Wingmen Status Box */}
             {hud.phase === 'playing' && hud.allies.length > 0 && (
@@ -979,6 +1225,59 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
             </button>
           </div>
 
+          {/* Real-Time Multiplayer Dogfight Card */}
+          <div className="mt-3 rounded-lg border border-cyan-400/55 bg-cyan-950/35 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-cyan-300" />
+                <span className="font-display text-base font-bold text-cyan-300">
+                  Multiplayer Dogfight
+                </span>
+              </div>
+              <span className="text-[11px] font-medium text-cyan-200/80">
+                Live WebSocket Arena
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-slate-300">
+              Battle real pilots in the same 3D sky. Share a Room Code or invite link to fly together.
+            </p>
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                type="text"
+                value={callsign}
+                onChange={(e) => handleCallsignChange(e.target.value)}
+                placeholder="Callsign"
+                maxLength={16}
+                aria-label="Pilot Callsign"
+                className="w-full rounded border border-white/15 bg-slate-900/90 px-3 py-2 text-xs font-semibold text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none sm:w-36"
+              />
+              <input
+                type="text"
+                value={roomId}
+                onChange={(e) =>
+                  setRoomId(
+                    e.target.value
+                      .toUpperCase()
+                      .replace(/[^A-Z0-9-]/g, '')
+                      .slice(0, 16),
+                  )
+                }
+                placeholder="ROOM CODE"
+                maxLength={16}
+                aria-label="Room Code"
+                className="font-mono-tabular w-full rounded border border-white/15 bg-slate-900/90 px-3 py-2 text-xs font-bold uppercase text-cyan-200 placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none sm:w-32"
+              />
+              <button
+                type="button"
+                onClick={() => onStartMultiplayer(roomId || 'ALPHA-1', callsign || 'Pilot-1')}
+                className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-cyan-300"
+              >
+                <Users className="h-3.5 w-3.5" />
+                Launch Multiplayer
+              </button>
+            </div>
+          </div>
+
           <div className="mt-4 text-xs text-slate-400">
             Fly through the green Island Rings to heal &amp; rearm · Press 4 for Cockpit View.
           </div>
@@ -988,12 +1287,14 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
       {hud.phase === 'paused' && (
         <div className="pointer-events-auto mx-auto my-auto w-[min(440px,90vw)] rounded-xl border border-white/15 bg-slate-950/92 p-6 text-center text-slate-100 shadow-2xl">
           <h2 className="font-display text-2xl font-bold text-white">
-            Mission Paused
+            {hud.mode === 'multiplayer' ? 'Flight Menu' : 'Mission Paused'}
           </h2>
           <p className="mt-2 text-sm text-slate-400">
-            {hud.mode === 'f16'
-              ? `F-16 Duel ${hud.wave} / 50 · Kills ${hud.kills} / 50`
-              : `Wave ${hud.wave} · Kills ${hud.kills} · Base Integrity ${basePct}%`}
+            {hud.mode === 'multiplayer' && hud.multiplayer
+              ? `Room ${hud.multiplayer.roomId} · ${hud.multiplayer.playerCount} Pilot(s) · ${hud.kills} Kills / ${hud.multiplayer.deaths} Deaths`
+              : hud.mode === 'f16'
+                ? `F-16 Duel ${hud.wave} / 50 · Kills ${hud.kills} / 50`
+                : `Wave ${hud.wave} · Kills ${hud.kills} · Base Integrity ${basePct}%`}
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             <button
@@ -1004,14 +1305,25 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
               <Play className="h-4 w-4 fill-current" />
               Resume
             </button>
-            <button
-              type="button"
-              onClick={() => onStartGame(hud.mode)}
-              className="flex items-center gap-2 rounded-lg border border-white/15 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-100 hover:bg-slate-700"
-            >
-              <RotateCcw className="h-4 w-4" />
-              Restart
-            </button>
+            {hud.mode !== 'multiplayer' ? (
+              <button
+                type="button"
+                onClick={() => onStartGame(hud.mode)}
+                className="flex items-center gap-2 rounded-lg border border-white/15 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-100 hover:bg-slate-700"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Restart
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleCopyInvite}
+                className="flex items-center gap-2 rounded-lg border border-cyan-400/40 bg-cyan-950/60 px-4 py-2 text-sm font-semibold text-cyan-200 hover:bg-cyan-900/70"
+              >
+                {copiedInvite ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
+                {copiedInvite ? 'Copied Link' : 'Copy Invite'}
+              </button>
+            )}
             <button
               type="button"
               onClick={onReturnMenu}

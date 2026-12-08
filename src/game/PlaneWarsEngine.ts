@@ -14,6 +14,15 @@ import {
   PLATEAU_Y,
   PlayerJetRig,
 } from './models';
+import {
+  ClientToServerMsg,
+  FlareSpawnPayload,
+  MissileNetSnapshot,
+  MultiplayerLivery,
+  MultiplayerRosterEntry,
+  PlayerNetSnapshot,
+  ServerToClientMsg,
+} from './multiplayerTypes';
 import { createParticleGlowTexture, createSkyDomeTexture } from './textures';
 import {
   AllyIndicator,
@@ -77,6 +86,48 @@ interface BulletProjectile {
   fromEnemy: boolean;
   byPlayer: boolean;
   damage: number;
+  visualOnly?: boolean;
+}
+
+interface RemotePlayerEntity {
+  id: string;
+  numericId: number;
+  name: string;
+  livery: MultiplayerLivery;
+  rig: PlayerJetRig;
+  pos: THREE.Vector3;
+  targetPos: THREE.Vector3;
+  heading: number;
+  targetHeading: number;
+  pitch: number;
+  targetPitch: number;
+  roll: number;
+  targetRoll: number;
+  speed: number;
+  mach: number;
+  afterburner: boolean;
+  barrelRollDir: -1 | 0 | 1;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  respawnInSec: number;
+  kills: number;
+  deaths: number;
+  score: number;
+  trailTimer: number;
+  smokeTimer: number;
+}
+
+interface RemoteMissileEntity {
+  id: string;
+  ownerId: string;
+  targetId: string | null;
+  decoyed: boolean;
+  mesh: THREE.Group;
+  flame: THREE.Mesh;
+  pos: THREE.Vector3;
+  targetPos: THREE.Vector3;
+  vel: THREE.Vector3;
 }
 
 interface ActiveFlare {
@@ -257,8 +308,28 @@ export class PlaneWarsEngine {
   private cockpitView = false;
   private wasLookingBack = false;
   private lockedTargetId: number | null = null;
+  private lockedRemotePlayerId: string | null = null;
   private wasAimLocked = false;
   private nextEntityId = 1;
+
+  // Multiplayer WebSocket state
+  private ws: WebSocket | null = null;
+  private mpWantConnect = false;
+  private mpConnected = false;
+  private mpReconnecting = false;
+  private mpRoomId = 'ALPHA-1';
+  private mpCallsign = 'Pilot-1';
+  private mpSelfId: string | null = null;
+  private mpAlive = true;
+  private mpRespawnInSec = 0;
+  private mpDeaths = 0;
+  private mpPingMs: number | null = null;
+  private mpReconnectTimer: number | null = null;
+  private mpStateSendTimer = 0;
+  private mpPingTimer = 0;
+  private remotePlayers = new Map<string, RemotePlayerEntity>();
+  private remoteMissiles = new Map<string, RemoteMissileEntity>();
+  private mpRoster: MultiplayerRosterEntry[] = [];
 
   // Active simulation entities
   private allies: ActiveAlly[] = [];
@@ -618,6 +689,9 @@ export class PlaneWarsEngine {
   }
 
   public startNewGame(mode: GameMode = this.mode): void {
+    if (mode !== 'multiplayer') {
+      this.disconnectMultiplayer();
+    }
     this.clearDynamicEntities();
 
     this.mode = mode;
@@ -642,6 +716,12 @@ export class PlaneWarsEngine {
     this.waveClearTimer = 0;
     this.playerDamagedTimer = 0;
     this.defeatReason = null;
+    this.lockedTargetId = null;
+    this.lockedRemotePlayerId = null;
+    this.mpAlive = true;
+    this.mpRespawnInSec = 0;
+    this.mpDeaths = 0;
+    this.playerRig.root.visible = true;
 
     this.playerPos.set(-14, 28, 128);
     this.playerHeading = 0;
@@ -671,11 +751,592 @@ export class PlaneWarsEngine {
     if (this.mode === 'normal') {
       this.spawnAllies();
       this.spawnWave(this.wave);
-    } else {
-      // 1v1 F-16 Mode: no wingmen, face one 900-HP F-16 bot at a time
+    } else if (this.mode === 'f16') {
+      // 1v1 F-16 Mode: no wingmen, face one 200-HP F-16 bot at a time
       this.spawnF16Challenger();
+    } else {
+      this.waveBanner = `Connecting to Room ${this.mpRoomId}...`;
+      this.waveBannerTimer = 3.0;
     }
     this.emitHud();
+  }
+
+  public startMultiplayer(roomId: string, callsign: string): void {
+    const cleanRoom =
+      roomId
+        .toUpperCase()
+        .replace(/[^A-Z0-9-]/g, '')
+        .slice(0, 16) || 'ALPHA-1';
+    const cleanName = callsign.trim().slice(0, 16) || 'Pilot-1';
+
+    this.disconnectMultiplayer();
+    this.mpRoomId = cleanRoom;
+    this.mpCallsign = cleanName;
+    this.mpWantConnect = true;
+
+    if (typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('room', cleanRoom);
+        window.history.replaceState({}, '', url.toString());
+      } catch {
+        // Ignore history errors
+      }
+    }
+
+    this.startNewGame('multiplayer');
+    this.connectMultiplayerSocket();
+  }
+
+  private connectMultiplayerSocket(): void {
+    if (!this.mpWantConnect || this.disposed) return;
+    if (this.mpReconnectTimer !== null) {
+      window.clearTimeout(this.mpReconnectTimer);
+      this.mpReconnectTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onclose = null;
+        this.ws.onerror = null;
+        this.ws.close();
+      } catch {
+        // Ignore close errors
+      }
+      this.ws = null;
+    }
+
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${window.location.host}/ws`;
+    const socket = new WebSocket(wsUrl);
+    this.ws = socket;
+
+    socket.onopen = () => {
+      if (this.ws !== socket || this.disposed) return;
+      this.mpConnected = true;
+      this.mpReconnecting = false;
+      this.sendNet({
+        type: 'join',
+        roomId: this.mpRoomId,
+        callsign: this.mpCallsign,
+      });
+      this.sendNet({ type: 'ping', t: performance.now() });
+    };
+
+    socket.onmessage = (ev) => {
+      if (this.ws !== socket || this.disposed) return;
+      try {
+        const msg = JSON.parse(String(ev.data)) as ServerToClientMsg;
+        this.handleServerMessage(msg);
+      } catch {
+        // Ignore malformed packet
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (this.ws !== socket) return;
+      this.ws = null;
+      this.mpConnected = false;
+      if (this.mpWantConnect && !this.disposed) {
+        this.mpReconnecting = true;
+        if (this.mpReconnectTimer === null) {
+          this.mpReconnectTimer = window.setTimeout(() => {
+            this.mpReconnectTimer = null;
+            this.connectMultiplayerSocket();
+          }, 1500);
+        }
+        this.emitHud();
+      }
+    };
+
+    socket.onclose = scheduleReconnect;
+    socket.onerror = () => {
+      try {
+        socket.close();
+      } catch {
+        // Ignore
+      }
+    };
+  }
+
+  private disconnectMultiplayer(): void {
+    this.mpWantConnect = false;
+    this.mpConnected = false;
+    this.mpReconnecting = false;
+    this.mpSelfId = null;
+    this.lockedRemotePlayerId = null;
+    this.mpRoster = [];
+    if (this.mpReconnectTimer !== null) {
+      window.clearTimeout(this.mpReconnectTimer);
+      this.mpReconnectTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onclose = null;
+        this.ws.onerror = null;
+        this.ws.close();
+      } catch {
+        // Ignore close errors
+      }
+      this.ws = null;
+    }
+    this.clearRemoteEntities();
+  }
+
+  private clearRemoteEntities(): void {
+    for (const rp of this.remotePlayers.values()) {
+      this.scene.remove(rp.rig.root);
+    }
+    this.remotePlayers.clear();
+
+    for (const rm of this.remoteMissiles.values()) {
+      this.scene.remove(rm.mesh);
+    }
+    this.remoteMissiles.clear();
+  }
+
+  private sendNet(msg: ClientToServerMsg): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(msg));
+    }
+  }
+
+  private upsertRemotePlayer(snap: PlayerNetSnapshot, snapImmediate = false): void {
+    if (snap.id === this.mpSelfId) return;
+    let rp = this.remotePlayers.get(snap.id);
+    if (!rp) {
+      const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+      const rig = buildPlayerJet(maxAniso, this.isSoftwareGl, snap.livery);
+      rig.root.position.set(snap.x, snap.y, snap.z);
+      rig.root.rotation.set(snap.pitch, snap.heading, snap.roll, 'YXZ');
+      rig.root.visible = snap.alive;
+      this.scene.add(rig.root);
+
+      rp = {
+        id: snap.id,
+        numericId: this.nextEntityId++,
+        name: snap.name,
+        livery: snap.livery,
+        rig,
+        pos: new THREE.Vector3(snap.x, snap.y, snap.z),
+        targetPos: new THREE.Vector3(snap.x, snap.y, snap.z),
+        heading: snap.heading,
+        targetHeading: snap.heading,
+        pitch: snap.pitch,
+        targetPitch: snap.pitch,
+        roll: snap.roll,
+        targetRoll: snap.roll,
+        speed: snap.speed,
+        mach: snap.mach,
+        afterburner: snap.afterburner,
+        barrelRollDir: snap.barrelRollDir,
+        hp: snap.hp,
+        maxHp: snap.maxHp,
+        alive: snap.alive,
+        respawnInSec: snap.respawnInSec,
+        kills: snap.kills,
+        deaths: snap.deaths,
+        score: snap.score,
+        trailTimer: 0,
+        smokeTimer: 0,
+      };
+      this.remotePlayers.set(snap.id, rp);
+      return;
+    }
+
+    rp.name = snap.name;
+    rp.targetPos.set(snap.x, snap.y, snap.z);
+    rp.targetHeading = snap.heading;
+    rp.targetPitch = snap.pitch;
+    rp.targetRoll = snap.roll;
+    if (snapImmediate) {
+      rp.pos.copy(rp.targetPos);
+      rp.heading = snap.heading;
+      rp.pitch = snap.pitch;
+      rp.roll = snap.roll;
+      rp.rig.root.position.copy(rp.pos);
+    }
+    rp.speed = snap.speed;
+    rp.mach = snap.mach;
+    rp.afterburner = snap.afterburner;
+    rp.barrelRollDir = snap.barrelRollDir;
+    rp.hp = snap.hp;
+    rp.maxHp = snap.maxHp;
+    rp.alive = snap.alive;
+    rp.respawnInSec = snap.respawnInSec;
+    rp.kills = snap.kills;
+    rp.deaths = snap.deaths;
+    rp.score = snap.score;
+    rp.rig.root.visible = snap.alive;
+  }
+
+  private removeRemotePlayer(playerId: string): void {
+    const rp = this.remotePlayers.get(playerId);
+    if (!rp) return;
+    this.scene.remove(rp.rig.root);
+    this.remotePlayers.delete(playerId);
+    if (this.lockedRemotePlayerId === playerId) {
+      this.lockedRemotePlayerId = null;
+    }
+  }
+
+  private reconcileMultiplayerPlayers(
+    players: PlayerNetSnapshot[],
+    snapSelf = false,
+  ): void {
+    const activeIds = new Set<string>();
+    const roster: MultiplayerRosterEntry[] = [];
+
+    for (const snap of players) {
+      activeIds.add(snap.id);
+      const isSelf = snap.id === this.mpSelfId;
+
+      if (isSelf) {
+        this.playerHp = snap.hp;
+        this.kills = snap.kills;
+        this.score = snap.score;
+        this.mpDeaths = snap.deaths;
+        this.mpAlive = snap.alive;
+        this.mpRespawnInSec = snap.respawnInSec;
+        this.playerRig.root.visible = snap.alive;
+        if (snapSelf) {
+          this.playerPos.set(snap.x, snap.y, snap.z);
+          this.playerBaseY = snap.y;
+          this.playerAltitude = snap.y;
+          this.playerHeading = snap.heading;
+          this.playerPitch = snap.pitch;
+          this.playerRoll = snap.roll;
+          this.playerBankRoll = 0;
+          this.barrelRollDir = 0;
+          this.barrelRollProgress = 0;
+          this.barrelLateralPrev = 0;
+        }
+      } else {
+        this.upsertRemotePlayer(snap, snapSelf);
+      }
+
+      roster.push({
+        id: snap.id,
+        name: snap.name,
+        livery: snap.livery,
+        hp: snap.hp,
+        maxHp: snap.maxHp,
+        alive: snap.alive,
+        kills: snap.kills,
+        deaths: snap.deaths,
+        score: snap.score,
+        isSelf,
+      });
+    }
+
+    for (const existingId of Array.from(this.remotePlayers.keys())) {
+      if (!activeIds.has(existingId)) {
+        this.removeRemotePlayer(existingId);
+      }
+    }
+
+    roster.sort((a, b) => b.kills - a.kills || b.score - a.score || a.deaths - b.deaths);
+    this.mpRoster = roster;
+  }
+
+  private reconcileMultiplayerMissiles(missiles: MissileNetSnapshot[]): void {
+    const activeIds = new Set<string>();
+    for (const snap of missiles) {
+      activeIds.add(snap.id);
+      let rm = this.remoteMissiles.get(snap.id);
+      if (!rm) {
+        const { root, flame } = buildMissileProjectile();
+        root.position.set(snap.x, snap.y, snap.z);
+        _v1.set(snap.vx, snap.vy, snap.vz);
+        if (_v1.lengthSq() > 0.01) {
+          _v1.normalize();
+          root.quaternion.setFromUnitVectors(_minusZ, _v1);
+        }
+        this.scene.add(root);
+        rm = {
+          id: snap.id,
+          ownerId: snap.ownerId,
+          targetId: snap.targetId,
+          decoyed: snap.decoyed,
+          mesh: root,
+          flame,
+          pos: new THREE.Vector3(snap.x, snap.y, snap.z),
+          targetPos: new THREE.Vector3(snap.x, snap.y, snap.z),
+          vel: new THREE.Vector3(snap.vx, snap.vy, snap.vz),
+        };
+        this.remoteMissiles.set(snap.id, rm);
+      } else {
+        rm.targetId = snap.targetId;
+        rm.decoyed = snap.decoyed;
+        rm.targetPos.set(snap.x, snap.y, snap.z);
+        rm.vel.set(snap.vx, snap.vy, snap.vz);
+      }
+    }
+
+    for (const existingId of Array.from(this.remoteMissiles.keys())) {
+      if (!activeIds.has(existingId)) {
+        const rm = this.remoteMissiles.get(existingId);
+        if (rm) this.scene.remove(rm.mesh);
+        this.remoteMissiles.delete(existingId);
+      }
+    }
+  }
+
+  private handleServerMessage(msg: ServerToClientMsg): void {
+    switch (msg.type) {
+      case 'welcome': {
+        this.mpConnected = true;
+        this.mpReconnecting = false;
+        this.mpSelfId = msg.playerId;
+        this.mpRoomId = msg.roomId;
+        this.bullets = msg.bullets;
+        this.missiles = msg.missilesLeft;
+        this.flares = msg.flares;
+        this.syncWingMissiles();
+        this.reconcileMultiplayerPlayers(msg.players, true);
+        this.reconcileMultiplayerMissiles(msg.missiles);
+        this.waveBanner = `Multiplayer Arena · Room ${msg.roomId}`;
+        this.waveBannerTimer = 2.6;
+        this.sound.playWaveAlert();
+        break;
+      }
+      case 'snapshot': {
+        this.reconcileMultiplayerPlayers(msg.players, false);
+        this.reconcileMultiplayerMissiles(msg.missiles);
+        if (msg.selfAmmo) {
+          this.bullets = msg.selfAmmo.bullets;
+          this.missiles = msg.selfAmmo.missiles;
+          this.missileCooldown = msg.selfAmmo.missileCooldown;
+          this.flares = msg.selfAmmo.flares;
+          this.syncWingMissiles();
+        }
+        break;
+      }
+      case 'player_joined': {
+        this.upsertRemotePlayer(msg.player, true);
+        this.killFeed = `${msg.player.name} joined the airspace`;
+        this.killFeedTimer = 2.4;
+        break;
+      }
+      case 'player_left': {
+        this.removeRemotePlayer(msg.playerId);
+        this.killFeed = `${msg.name} left the arena`;
+        this.killFeedTimer = 2.4;
+        break;
+      }
+      case 'bullet_fired': {
+        if (msg.ownerId === this.mpSelfId) break;
+        const mesh = new THREE.Mesh(this.enemyBulletGeo, this.enemyBulletMat);
+        _v1.set(msg.ox, msg.oy, msg.oz);
+        _v2.set(msg.dx, msg.dy, msg.dz).normalize();
+        mesh.position.copy(_v1);
+        mesh.quaternion.setFromUnitVectors(_minusZ, _v2);
+        this.scene.add(mesh);
+        this.bulletPool.push({
+          mesh,
+          pos: _v1.clone(),
+          vel: _v2.clone().multiplyScalar(460),
+          life: 0.95,
+          fromEnemy: true,
+          byPlayer: false,
+          damage: 0,
+          visualOnly: true,
+        });
+        break;
+      }
+      case 'flare_burst': {
+        if (msg.ownerId === this.mpSelfId) break;
+        this.spawnFlareVisuals(msg.flares);
+        break;
+      }
+      case 'explosion': {
+        _v1.set(msg.x, msg.y, msg.z);
+        this.spawnExplosion(_v1, msg.scale);
+        break;
+      }
+      case 'hit_event': {
+        if (msg.attackerId === this.mpSelfId) {
+          this.shotsHit++;
+          this.hitFlashTimer = 0.1;
+          this.sound.playHitMarker();
+        }
+        if (msg.victimId === this.mpSelfId) {
+          this.playerDamagedTimer = 0.22;
+          this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.38);
+          this.sound.playBaseHit();
+        }
+        break;
+      }
+      case 'kill_event': {
+        const wLabel = msg.weapon === 'missile' ? 'AIM-9X' : '25mm';
+        this.killFeed = `${msg.killerName} shot down ${msg.victimName} (${wLabel})`;
+        this.killFeedTimer = 3.0;
+        if (msg.victimId === this.mpSelfId) {
+          this.mpAlive = false;
+          this.playerHp = 0;
+          this.mpRespawnInSec = 3.5;
+          this.playerRig.root.visible = false;
+        }
+        break;
+      }
+      case 'rearmed': {
+        if (msg.playerId === this.mpSelfId) {
+          this.playerHp = msg.hp;
+          this.bullets = msg.bullets;
+          this.missiles = msg.missiles;
+          this.flares = msg.flares;
+          this.missileCooldown = 0;
+          this.syncWingMissiles();
+          this.rearmNotice =
+            'Island Rings · Health, Gun (120), Missiles (6) & Flares (200) Recharged';
+          this.rearmNoticeTimer = 2.5;
+          this.sound.playResupply();
+        }
+        break;
+      }
+      case 'respawned': {
+        if (msg.player.id === this.mpSelfId) {
+          this.mpAlive = true;
+          this.mpRespawnInSec = 0;
+          this.playerHp = msg.player.hp;
+          this.bullets = this.maxBullets;
+          this.missiles = this.maxMissiles;
+          this.flares = this.maxFlares;
+          this.missileCooldown = 0;
+          this.syncWingMissiles();
+          this.playerPos.set(msg.player.x, msg.player.y, msg.player.z);
+          this.playerBaseY = msg.player.y;
+          this.playerAltitude = msg.player.y;
+          this.playerHeading = msg.player.heading;
+          this.playerPitch = 0;
+          this.playerRoll = 0;
+          this.playerBankRoll = 0;
+          this.barrelRollDir = 0;
+          this.barrelRollProgress = 0;
+          this.barrelLateralPrev = 0;
+          this.playerRig.root.visible = true;
+          this.waveBanner = 'Back Airborne — Good Hunting';
+          this.waveBannerTimer = 2.0;
+        } else {
+          this.upsertRemotePlayer(msg.player, true);
+        }
+        break;
+      }
+      case 'pong': {
+        this.mpPingMs = Math.max(1, Math.round(performance.now() - msg.t));
+        break;
+      }
+    }
+  }
+
+  private spawnFlareVisuals(flares: FlareSpawnPayload[]): void {
+    for (const fl of flares) {
+      const pos = new THREE.Vector3(fl.x, fl.y, fl.z);
+      const vel = new THREE.Vector3(fl.vx, fl.vy, fl.vz);
+      const mesh = new THREE.Mesh(this.flareGeo, this.flareMat);
+      mesh.position.copy(pos);
+      this.scene.add(mesh);
+
+      this.activeFlares.push({
+        mesh,
+        pos,
+        vel,
+        life: 3.1,
+        smokeTimer: 0,
+      });
+      this.spawnSmokeTrail(pos, 0xfef08a, 1.8);
+    }
+  }
+
+  private updateRemoteEntities(dt: number): void {
+    const posAlpha = 1 - Math.exp(-14 * dt);
+    const rotAlpha = 1 - Math.exp(-16 * dt);
+
+    for (const rp of this.remotePlayers.values()) {
+      if (!rp.alive) {
+        rp.rig.root.visible = false;
+        continue;
+      }
+      rp.rig.root.visible = true;
+
+      // Dead-reckoning assist + smooth interpolation
+      _forward.set(-Math.sin(rp.targetHeading), 0, -Math.cos(rp.targetHeading));
+      rp.targetPos.addScaledVector(_forward, rp.speed * dt * 0.6);
+      rp.pos.lerp(rp.targetPos, posAlpha);
+
+      let hDiff = rp.targetHeading - rp.heading;
+      while (hDiff > Math.PI) hDiff -= Math.PI * 2;
+      while (hDiff < -Math.PI) hDiff += Math.PI * 2;
+      rp.heading += hDiff * rotAlpha;
+      rp.pitch += (rp.targetPitch - rp.pitch) * rotAlpha;
+
+      let rDiff = rp.targetRoll - rp.roll;
+      while (rDiff > Math.PI) rDiff -= Math.PI * 2;
+      while (rDiff < -Math.PI) rDiff += Math.PI * 2;
+      rp.roll += rDiff * rotAlpha;
+
+      rp.rig.root.position.copy(rp.pos);
+      rp.rig.root.rotation.set(rp.pitch, rp.heading, rp.roll, 'YXZ');
+
+      const burnerScale = rp.afterburner
+        ? 1.65 + Math.sin(this.elapsed * 45 + rp.numericId) * 0.16
+        : 0.85;
+      rp.rig.afterburnerL.scale.set(1, burnerScale, 1);
+      rp.rig.afterburnerR.scale.set(1, burnerScale, 1);
+
+      if (rp.mach >= 0.92) {
+        const vaporStrength = rp.mach >= 1.0 ? 0.78 : 0.42;
+        rp.rig.vaporCone.visible = true;
+        const [baseMat, upperMat, lerxMat] = rp.rig.vaporMaterials;
+        if (baseMat) baseMat.opacity = vaporStrength * 0.78;
+        if (upperMat) upperMat.opacity = vaporStrength * 0.54;
+        if (lerxMat) lerxMat.opacity = vaporStrength * 0.68;
+      } else {
+        rp.rig.vaporCone.visible = false;
+      }
+
+      rp.trailTimer -= dt;
+      if (
+        rp.trailTimer <= 0 &&
+        (Math.abs(rp.roll) > 0.25 || rp.barrelRollDir !== 0 || rp.afterburner)
+      ) {
+        rp.trailTimer = rp.barrelRollDir !== 0 ? 0.035 : 0.055;
+        _euler.set(rp.pitch, rp.heading, rp.roll, 'YXZ');
+        _quat.setFromEuler(_euler);
+        for (const sx of [-4.79, 4.79]) {
+          _v1.set(sx, -0.01, 2.24).applyQuaternion(_quat).add(rp.pos);
+          this.spawnSmokeTrail(_v1, 0xf1f5f9, 0.7);
+        }
+      }
+
+      rp.smokeTimer -= dt;
+      if (rp.smokeTimer <= 0) {
+        rp.smokeTimer = 0.095;
+        if (rp.hp < rp.maxHp * 0.45) {
+          this.spawnSmokeTrail(rp.pos, 0x334155, 1.5);
+        }
+      }
+    }
+
+    for (const rm of this.remoteMissiles.values()) {
+      rm.targetPos.addScaledVector(rm.vel, dt);
+      rm.pos.lerp(rm.targetPos, 1 - Math.exp(-18 * dt));
+      rm.mesh.position.copy(rm.pos);
+      if (rm.vel.lengthSq() > 0.01) {
+        _v3.copy(rm.vel).normalize();
+        rm.mesh.quaternion.setFromUnitVectors(_minusZ, _v3);
+      }
+      if (Math.random() < 0.7) {
+        this.spawnSmokeTrail(
+          rm.pos,
+          rm.ownerId === this.mpSelfId ? 0xe2e8f0 : 0xf97316,
+          rm.ownerId === this.mpSelfId ? 1.4 : 1.65,
+        );
+      }
+    }
   }
 
   public continueEndless(): void {
@@ -690,8 +1351,10 @@ export class PlaneWarsEngine {
   }
 
   public returnToMenu(): void {
+    this.disconnectMultiplayer();
     this.clearDynamicEntities();
     this.phase = 'menu';
+    this.playerRig.root.visible = true;
     this.barrelRollDir = 0;
     this.barrelRollProgress = 0;
     this.queuedBarrelDir = 0;
@@ -707,6 +1370,7 @@ export class PlaneWarsEngine {
   }
 
   private clearDynamicEntities(): void {
+    this.clearRemoteEntities();
     for (const a of this.allies) {
       this.scene.remove(a.rig.root);
     }
@@ -987,6 +1651,7 @@ export class PlaneWarsEngine {
   }
 
   private tryFireMinigun(): void {
+    if (this.mode === 'multiplayer' && !this.mpAlive) return;
     if (this.bullets <= 0) return;
     this.bullets--;
     this.shotsFired++;
@@ -1023,6 +1688,18 @@ export class PlaneWarsEngine {
     _v2.z += (Math.random() - 0.5) * spread;
     _v2.normalize();
 
+    if (this.mode === 'multiplayer') {
+      this.sendNet({
+        type: 'fire_bullet',
+        ox: _v1.x,
+        oy: _v1.y,
+        oz: _v1.z,
+        dx: _v2.x,
+        dy: _v2.y,
+        dz: _v2.z,
+      });
+    }
+
     const mesh = new THREE.Mesh(this.playerBulletGeo, this.playerBulletMat);
     mesh.position.copy(_v1);
     mesh.quaternion.setFromUnitVectors(_minusZ, _v2);
@@ -1036,10 +1713,12 @@ export class PlaneWarsEngine {
       fromEnemy: false,
       byPlayer: true,
       damage: 26,
+      visualOnly: this.mode === 'multiplayer',
     });
   }
 
   private tryFireMissile(): void {
+    if (this.mode === 'multiplayer' && !this.mpAlive) return;
     if (this.missiles <= 0 || this.missileCooldown > 0) return;
     this.missiles--;
     this.missileCooldown = this.maxMissileCooldown; // Strict 1-second cooldown
@@ -1053,6 +1732,28 @@ export class PlaneWarsEngine {
     const side = this.nextPylonIndex % 2 === 0 ? -2.2 : 2.2;
     this.nextPylonIndex++;
     _v1.set(side, -0.4, -0.5).applyQuaternion(_quat).add(this.playerPos);
+
+    if (this.mode === 'multiplayer') {
+      const targetId = this.lockedRemotePlayerId;
+      const launchDir = _forward.clone();
+      if (!targetId) {
+        launchDir.x += (Math.random() - 0.5) * 0.032;
+        launchDir.y += (Math.random() - 0.5) * 0.032;
+        launchDir.z += (Math.random() - 0.5) * 0.032;
+        launchDir.normalize();
+      }
+      this.sendNet({
+        type: 'fire_missile',
+        ox: _v1.x,
+        oy: _v1.y,
+        oz: _v1.z,
+        dx: launchDir.x,
+        dy: launchDir.y,
+        dz: launchDir.z,
+        targetId,
+      });
+      return;
+    }
 
     const { root, flame } = buildMissileProjectile();
     root.position.copy(_v1);
@@ -1087,6 +1788,7 @@ export class PlaneWarsEngine {
   }
 
   private tryDeployFlares(): void {
+    if (this.mode === 'multiplayer' && !this.mpAlive) return;
     if (this.flares <= 0) return;
     const count = Math.min(2, this.flares);
     this.flares -= count;
@@ -1096,6 +1798,7 @@ export class PlaneWarsEngine {
     _forward.copy(_minusZ).applyQuaternion(_quat).normalize();
 
     const sides = count === 2 ? [-1, 1] : [Math.random() < 0.5 ? -1 : 1];
+    const netFlares: FlareSpawnPayload[] = [];
     for (const side of sides) {
       _v1.set(side * 0.72, -0.25, 2.25).applyQuaternion(_quat).add(this.playerPos);
       _v2
@@ -1106,6 +1809,15 @@ export class PlaneWarsEngine {
         )
         .applyQuaternion(_quat)
         .addScaledVector(_forward, this.playerSpeed * 0.35);
+
+      netFlares.push({
+        x: _v1.x,
+        y: _v1.y,
+        z: _v1.z,
+        vx: _v2.x,
+        vy: _v2.y,
+        vz: _v2.z,
+      });
 
       const mesh = new THREE.Mesh(this.flareGeo, this.flareMat);
       mesh.position.copy(_v1);
@@ -1120,6 +1832,13 @@ export class PlaneWarsEngine {
       });
 
       this.spawnSmokeTrail(_v1, 0xfef08a, 1.8);
+    }
+
+    if (this.mode === 'multiplayer' && netFlares.length > 0) {
+      this.sendNet({
+        type: 'deploy_flare',
+        flares: netFlares,
+      });
     }
   }
 
@@ -1320,6 +2039,14 @@ export class PlaneWarsEngine {
   }
 
   private updatePlayer(dt: number): void {
+    if (this.mode === 'multiplayer' && !this.mpAlive) {
+      this.playerRig.root.visible = false;
+      this.muzzleLight.intensity = 0;
+      this.mpRespawnInSec = Math.max(0, this.mpRespawnInSec - dt);
+      return;
+    }
+    this.playerRig.root.visible = true;
+
     const up = Boolean(this.keys['ArrowUp']);
     const down = Boolean(this.keys['ArrowDown']);
     const left = Boolean(this.keys['ArrowLeft']);
@@ -1616,35 +2343,38 @@ export class PlaneWarsEngine {
     }
 
     // Check Island Rings (above runway) for Jet Repair (Normal) & Gun/Missile/Flare Recharge
+    // In Multiplayer mode, the server authorizes Island Rings resupply and notifies the client.
     if (this.rearmCooldown > 0) this.rearmCooldown -= dt;
-    const distToRearm = Math.hypot(this.playerPos.x + 14, this.playerPos.z);
-    const canHealAtRing = this.mode !== 'f16' && this.playerHp < this.maxPlayerHp;
-    const needsAmmoAtRing =
-      this.bullets < this.maxBullets ||
-      this.missiles < this.maxMissiles ||
-      this.flares < this.maxFlares;
-    if (
-      distToRearm < 32 &&
-      this.playerPos.y >= 10 &&
-      this.playerPos.y <= 42 &&
-      this.rearmCooldown <= 0 &&
-      (canHealAtRing || needsAmmoAtRing)
-    ) {
-      this.bullets = this.maxBullets;
-      this.missiles = this.maxMissiles;
-      this.flares = this.maxFlares;
-      this.missileCooldown = 0;
-      if (this.mode !== 'f16') {
-        this.playerHp = this.maxPlayerHp;
+    if (this.mode !== 'multiplayer') {
+      const distToRearm = Math.hypot(this.playerPos.x + 14, this.playerPos.z);
+      const canHealAtRing = this.mode !== 'f16' && this.playerHp < this.maxPlayerHp;
+      const needsAmmoAtRing =
+        this.bullets < this.maxBullets ||
+        this.missiles < this.maxMissiles ||
+        this.flares < this.maxFlares;
+      if (
+        distToRearm < 32 &&
+        this.playerPos.y >= 10 &&
+        this.playerPos.y <= 42 &&
+        this.rearmCooldown <= 0 &&
+        (canHealAtRing || needsAmmoAtRing)
+      ) {
+        this.bullets = this.maxBullets;
+        this.missiles = this.maxMissiles;
+        this.flares = this.maxFlares;
+        this.missileCooldown = 0;
+        if (this.mode !== 'f16') {
+          this.playerHp = this.maxPlayerHp;
+        }
+        this.syncWingMissiles();
+        this.rearmCooldown = 4.0;
+        this.rearmNotice =
+          this.mode === 'f16'
+            ? 'Island Rings · Gun (120), Missiles (6) & Flares (200) Recharged'
+            : 'Island Rings · Health, Gun (120), Missiles (6) & Flares (200) Recharged';
+        this.rearmNoticeTimer = 2.5;
+        this.sound.playResupply();
       }
-      this.syncWingMissiles();
-      this.rearmCooldown = 4.0;
-      this.rearmNotice =
-        this.mode === 'f16'
-          ? 'Island Rings · Gun (120), Missiles (6) & Flares (200) Recharged'
-          : 'Island Rings · Health, Gun (120), Missiles (6) & Flares (200) Recharged';
-      this.rearmNoticeTimer = 2.5;
-      this.sound.playResupply();
     }
     // Jet health never regenerates passively — Normal heals at Island Rings, F-16 heals on kill
   }
@@ -2352,7 +3082,7 @@ export class PlaneWarsEngine {
 
       let remove = b.life <= 0 || b.pos.y < groundHeightAt(b.pos.x, b.pos.z);
 
-      if (!remove && !b.fromEnemy) {
+      if (!remove && !b.visualOnly && !b.fromEnemy) {
         for (const e of this.enemies) {
           if (distToSegmentSq(e.pos, _prevPos, b.pos) <= e.rig.hitRadius * e.rig.hitRadius) {
             this.damageEnemy(e, b.damage, b.byPlayer);
@@ -2361,7 +3091,7 @@ export class PlaneWarsEngine {
             break;
           }
         }
-      } else if (!remove && b.fromEnemy) {
+      } else if (!remove && !b.visualOnly && b.fromEnemy) {
         // Check hit on player, wingmen, or base
         if (distToSegmentSq(this.playerPos, _prevPos, b.pos) < 3.1 * 3.1) {
           this.damagePlayer(b.damage);
@@ -2750,13 +3480,15 @@ export class PlaneWarsEngine {
         obs.kind === 'rock' ? 0.68 : 0.45,
       );
 
-      const dmg = obs.kind === 'rock' ? 95 : 48;
-      this.killFeed =
-        obs.kind === 'rock'
-          ? `Crashed into Boulder — Rock Shattered (-${dmg} HP)`
-          : `Crashed through Tree — Timber Cleared (-${dmg} HP)`;
-      this.killFeedTimer = 1.9;
-      this.damagePlayer(dmg);
+      if (this.mode !== 'multiplayer') {
+        const dmg = obs.kind === 'rock' ? 95 : 48;
+        this.killFeed =
+          obs.kind === 'rock'
+            ? `Crashed into Boulder — Rock Shattered (-${dmg} HP)`
+            : `Crashed through Tree — Timber Cleared (-${dmg} HP)`;
+        this.killFeedTimer = 1.9;
+        this.damagePlayer(dmg);
+      }
     }
   }
 
@@ -2825,7 +3557,37 @@ export class PlaneWarsEngine {
     const indicators: TargetIndicator[] = [];
     const radarBlips: RadarBlip[] = [];
 
-    for (const e of this.enemies) {
+    const targets: Array<{
+      id: number;
+      remoteId?: string;
+      kind: EnemyKind;
+      label: string;
+      hp: number;
+      maxHp: number;
+      pos: THREE.Vector3;
+    }> =
+      this.mode === 'multiplayer'
+        ? Array.from(this.remotePlayers.values())
+            .filter((rp) => rp.alive)
+            .map((rp) => ({
+              id: rp.numericId,
+              remoteId: rp.id,
+              kind: 'player' as const,
+              label: rp.name,
+              hp: rp.hp,
+              maxHp: rp.maxHp,
+              pos: rp.pos,
+            }))
+        : this.enemies.map((e) => ({
+            id: e.id,
+            kind: e.kind,
+            label: e.label,
+            hp: e.hp,
+            maxHp: e.maxHp,
+            pos: e.pos,
+          }));
+
+    for (const e of targets) {
       _proj.copy(e.pos).project(this.camera);
       const inFront = _proj.z < 1;
       const sx = ((_proj.x + 1) * 0.5) * width;
@@ -2855,6 +3617,7 @@ export class PlaneWarsEngine {
 
       const indicator: TargetIndicator = {
         id: e.id,
+        remoteId: e.remoteId,
         kind: e.kind,
         label: e.label,
         hp: e.hp,
@@ -2871,7 +3634,7 @@ export class PlaneWarsEngine {
       if (
         !this.keys['KeyK'] &&
         inFront &&
-        distance < 480 &&
+        distance < 540 &&
         screenDist <= bestDistPx
       ) {
         bestDistPx = screenDist;
@@ -2883,6 +3646,7 @@ export class PlaneWarsEngine {
       // Radar coordinates relative to Island Base (range 600m)
       radarBlips.push({
         id: e.id,
+        remoteId: e.remoteId,
         kind: e.kind,
         rx: THREE.MathUtils.clamp(e.pos.x / 600, -1, 1),
         rz: THREE.MathUtils.clamp(e.pos.z / 600, -1, 1),
@@ -2896,6 +3660,7 @@ export class PlaneWarsEngine {
     if (bestTarget) {
       bestTarget.isLocked = true;
       this.lockedTargetId = bestTarget.id;
+      this.lockedRemotePlayerId = bestTarget.remoteId ?? null;
       const blip = radarBlips.find((b) => b.id === bestTarget!.id);
       if (blip) blip.isLocked = true;
       if (!this.wasAimLocked) {
@@ -2904,6 +3669,7 @@ export class PlaneWarsEngine {
       this.wasAimLocked = true;
     } else {
       this.lockedTargetId = null;
+      this.lockedRemotePlayerId = null;
       this.wasAimLocked = false;
     }
 
@@ -2941,6 +3707,20 @@ export class PlaneWarsEngine {
         ? Math.min(100, Math.round((this.shotsHit / this.shotsFired) * 100))
         : 0;
 
+    const incomingMissileWarning =
+      this.mode === 'multiplayer'
+        ? this.mpAlive &&
+          Array.from(this.remoteMissiles.values()).some(
+            (m) => m.targetId !== null && m.targetId === this.mpSelfId && !m.decoyed,
+          )
+        : this.activeMissiles.some(
+            (m) =>
+              m.fromEnemy &&
+              m.locked &&
+              m.enemyTargetKind === 'player' &&
+              !m.decoyFlare,
+          );
+
     const allyIndicators: AllyIndicator[] = this.allies.map((ally) => {
       _proj.copy(ally.pos).project(this.camera);
       return {
@@ -2968,7 +3748,8 @@ export class PlaneWarsEngine {
       score: this.score,
       highScore: this.highScore,
       wave: this.wave,
-      enemiesRemaining: this.enemies.length,
+      enemiesRemaining:
+        this.mode === 'multiplayer' ? indicators.length : this.enemies.length,
       waveBanner: this.waveBanner,
       baseHp: this.baseHp,
       maxBaseHp: this.maxBaseHp,
@@ -2991,6 +3772,7 @@ export class PlaneWarsEngine {
       rollDeg: Math.round((this.playerRoll * 180) / Math.PI),
       aimLocked: lockedTarget !== null,
       lockedTarget,
+      incomingMissileWarning,
       hitFlash: this.hitFlashTimer > 0,
       killFeed: this.killFeed,
       leaderRadio: this.leaderRadio,
@@ -3010,6 +3792,22 @@ export class PlaneWarsEngine {
       defeatReason: this.defeatReason,
       kills: this.kills,
       accuracyPct,
+      multiplayer:
+        this.mode === 'multiplayer'
+          ? {
+              connected: this.mpConnected,
+              reconnecting: this.mpReconnecting,
+              roomId: this.mpRoomId,
+              selfId: this.mpSelfId,
+              callsign: this.mpCallsign,
+              playerCount: Math.max(1, this.mpRoster.length),
+              alive: this.mpAlive,
+              respawnInSec: Number(this.mpRespawnInSec.toFixed(1)),
+              deaths: this.mpDeaths,
+              pingMs: this.mpPingMs,
+              roster: this.mpRoster,
+            }
+          : null,
     });
   }
 
@@ -3048,12 +3846,12 @@ export class PlaneWarsEngine {
 
     // Continuous procedural jet turbine & afterburner sound
     this.sound.updateEngineSound(
-      this.phase === 'playing',
+      this.phase === 'playing' && (this.mode !== 'multiplayer' || this.mpAlive),
       Math.abs(this.playerSpeed) / 84,
       Boolean(this.keys['ArrowUp']),
     );
 
-    if (this.phase === 'playing') {
+    if (this.phase === 'playing' || (this.phase === 'paused' && this.mode === 'multiplayer')) {
       if (this.hitFlashTimer > 0) this.hitFlashTimer -= dt;
       if (this.playerDamagedTimer > 0) this.playerDamagedTimer -= dt;
       if (this.waveBannerTimer > 0) {
@@ -3073,7 +3871,7 @@ export class PlaneWarsEngine {
         if (this.rearmNoticeTimer <= 0) this.rearmNotice = null;
       }
 
-      if (this.waveClearTimer > 0) {
+      if (this.mode !== 'multiplayer' && this.waveClearTimer > 0) {
         this.waveClearTimer -= dt;
         if (this.waveClearTimer <= 0) {
           this.wave++;
@@ -3102,9 +3900,43 @@ export class PlaneWarsEngine {
         }
       }
 
-      this.updatePlayer(dt);
-      this.updateAllies(dt);
-      this.updateEnemies(dt);
+      if (this.phase === 'playing') {
+        this.updatePlayer(dt);
+      }
+
+      if (this.mode === 'multiplayer') {
+        this.updateRemoteEntities(dt);
+
+        if (this.mpConnected && this.phase === 'playing') {
+          this.mpStateSendTimer -= dt;
+          if (this.mpStateSendTimer <= 0 && this.mpAlive) {
+            this.mpStateSendTimer = 0.05; // 20Hz state sync
+            this.sendNet({
+              type: 'state',
+              x: this.playerPos.x,
+              y: this.playerPos.y,
+              z: this.playerPos.z,
+              heading: this.playerHeading,
+              pitch: this.playerPitch,
+              roll: this.playerRoll,
+              speed: this.playerSpeed,
+              mach: this.playerMach,
+              afterburner: Boolean(this.keys['ArrowUp']),
+              barrelRollDir: this.barrelRollDir,
+            });
+          }
+
+          this.mpPingTimer -= dt;
+          if (this.mpPingTimer <= 0) {
+            this.mpPingTimer = 2.5;
+            this.sendNet({ type: 'ping', t: performance.now() });
+          }
+        }
+      } else {
+        this.updateAllies(dt);
+        this.updateEnemies(dt);
+      }
+
       this.updateProjectiles(dt);
       this.updateParticles(dt);
     } else if (this.phase === 'menu') {
@@ -3124,7 +3956,7 @@ export class PlaneWarsEngine {
       this.renderer.render(this.scene, this.camera);
     }
 
-    if (this.phase === 'playing') {
+    if (this.phase === 'playing' || (this.phase === 'paused' && this.mode === 'multiplayer')) {
       this.emitHud();
     }
 
@@ -3162,6 +3994,7 @@ export class PlaneWarsEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.disconnectMultiplayer();
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
 

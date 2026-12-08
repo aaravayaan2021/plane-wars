@@ -1,11 +1,14 @@
+import type { MultiplayerHudState } from './multiplayerTypes';
+
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'victory' | 'gameover';
 
-export type GameMode = 'normal' | 'f16';
+export type GameMode = 'normal' | 'f16' | 'multiplayer';
 
-export type EnemyKind = 'scout' | 'bomber' | 'stealth' | 'f16';
+export type EnemyKind = 'scout' | 'bomber' | 'stealth' | 'f16' | 'player';
 
 export interface RadarBlip {
   id: number;
+  remoteId?: string;
   kind: EnemyKind;
   /** Normalized [-1, 1] relative to player-centered or base-centered radar */
   rx: number;
@@ -16,6 +19,7 @@ export interface RadarBlip {
 
 export interface TargetIndicator {
   id: number;
+  remoteId?: string;
   kind: EnemyKind;
   label: string;
   hp: number;
@@ -77,6 +81,7 @@ export interface HudState {
   rollDeg: number;
   aimLocked: boolean;
   lockedTarget: TargetIndicator | null;
+  incomingMissileWarning: boolean;
   hitFlash: boolean;
   killFeed: string | null;
   leaderRadio: string | null;
@@ -91,4 +96,5 @@ export interface HudState {
   defeatReason: 'base' | 'player' | null;
   kills: number;
   accuracyPct: number;
+  multiplayer: MultiplayerHudState | null;
 }

@@ -33,6 +33,7 @@ const INITIAL_HUD: HudState = {
   rollDeg: 0,
   aimLocked: false,
   lockedTarget: null,
+  incomingMissileWarning: false,
   hitFlash: false,
   killFeed: null,
   leaderRadio: null,
@@ -47,6 +48,7 @@ const INITIAL_HUD: HudState = {
   defeatReason: null,
   kills: 0,
   accuracyPct: 0,
+  multiplayer: null,
 };
 
 export default function App() {
@@ -72,6 +74,10 @@ export default function App() {
 
   const handleStartGame = (mode: GameMode) => {
     engineRef.current?.startNewGame(mode);
+  };
+
+  const handleStartMultiplayer = (roomId: string, callsign: string) => {
+    engineRef.current?.startMultiplayer(roomId, callsign);
   };
 
   const handleTogglePause = () => {
@@ -104,6 +110,7 @@ export default function App() {
         muted={muted}
         onToggleMute={handleToggleMute}
         onStartGame={handleStartGame}
+        onStartMultiplayer={handleStartMultiplayer}
         onContinueEndless={() => engineRef.current?.continueEndless()}
         onReturnMenu={() => engineRef.current?.returnToMenu()}
         onTogglePause={handleTogglePause}
