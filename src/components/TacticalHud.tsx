@@ -16,6 +16,7 @@ import {
   VolumeX,
   Wifi,
   WifiOff,
+  Zap,
 } from 'lucide-react';
 import { GameMode, HudState } from '../game/types';
 
@@ -31,6 +32,7 @@ interface TacticalHudProps {
   onToggleCockpit: () => void;
   onTriggerMissile: () => void;
   onVirtualKey: (code: string, pressed: boolean) => void;
+  onSelectPerk: (perkId: string) => void;
 }
 
 const HUD_THEMES = [
@@ -53,6 +55,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
   onToggleCockpit,
   onTriggerMissile,
   onVirtualKey,
+  onSelectPerk,
 }) => {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [enemyBoxCollapsed, setEnemyBoxCollapsed] = useState(false);
@@ -1271,6 +1274,43 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
 
           <div className="mt-4 text-xs text-slate-400">
             Fly through the green Island Rings to heal &amp; rearm · Press 4 for Cockpit View.
+          </div>
+        </div>
+      )}
+
+      {hud.phase === 'perk_select' && (
+        <div className="pointer-events-auto mx-auto my-auto w-[min(540px,94vw)] rounded-xl border border-cyan-400/50 bg-slate-950/95 p-7 text-slate-100 shadow-2xl">
+          <div className="flex items-center gap-3">
+            <Zap className="h-7 w-7 text-cyan-400" />
+            <h2 className="font-display text-2xl font-bold text-cyan-300">
+              Tactical Perk Upgrade · Wave {hud.wave} Cleared
+            </h2>
+          </div>
+          <p className="mt-2 text-sm text-slate-300">
+            Select 1 combat upgrade to enhance your interceptor or island airbase for the next wave:
+          </p>
+
+          <div className="mt-5 grid grid-cols-1 gap-3">
+            {hud.perkChoices?.map((perk) => (
+              <button
+                key={perk.id}
+                type="button"
+                onClick={() => onSelectPerk(perk.id)}
+                className="group flex flex-col items-start rounded-lg border border-white/15 bg-slate-900/90 p-4 text-left transition-all hover:border-cyan-400/80 hover:bg-cyan-950/40"
+              >
+                <div className="flex items-center justify-between w-full">
+                  <span className="font-display text-base font-bold text-white group-hover:text-cyan-300">
+                    {perk.title}
+                  </span>
+                  <span className="rounded bg-cyan-500/20 px-2 py-0.5 text-xs font-semibold text-cyan-300 border border-cyan-500/30">
+                    Select Upgrade
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-400">
+                  {perk.description}
+                </p>
+              </button>
+            ))}
           </div>
         </div>
       )}

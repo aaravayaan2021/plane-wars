@@ -282,6 +282,7 @@ export class PlaneWarsEngine {
   private hitFlashTimer = 0;
   private playerDamagedTimer = 0;
   private defeatReason: 'base' | 'player' | null = null;
+  private currentPerkChoices: { id: string; title: string; description: string }[] = [];
 
   private shotsFired = 0;
   private shotsHit = 0;
@@ -1347,6 +1348,48 @@ export class PlaneWarsEngine {
       this.waveBanner = 'Mission Continued — Next Wave Inbound';
       this.waveBannerTimer = 2.0;
     }
+    this.emitHud();
+  }
+
+  private getRandomPerks(): { id: string; title: string; description: string }[] {
+    const allPerks = [
+      { id: 'heavy_ammo', title: '⚡ Overclocked Gatling', description: 'Increases max ammo capacity (+60 bullets) and refills ammo.' },
+      { id: 'missile_seeker', title: '🎯 Heat-Seeking Precision', description: 'Equips 2 extra high-explosive seeker missiles.' },
+      { id: 'titanium_armor', title: '🛡️ Titanium Composite Armor', description: 'Permanently increases hull integrity by +500 HP and fully repairs.' },
+      { id: 'base_nanites', title: '🏗️ Nanite Base Repair', description: 'Instantly restores +400 armor integrity to the island airbase.' },
+      { id: 'afterburner_turbines', title: '🚀 Afterburner Turbines', description: 'Boosts max flight speed and supersonic climb rate.' },
+    ];
+    const shuffled = [...allPerks].sort(() => Math.random() - 0.5);
+    return shuffled.slice(0, 3);
+  }
+
+  public selectPerk(perkId: string): void {
+    if (this.phase !== 'perk_select') return;
+
+    if (perkId === 'heavy_ammo') {
+      this.maxBullets += 60;
+      this.bullets = this.maxBullets;
+      this.rearmNotice = 'Perk Applied: Overclocked Gatling (+60 Max Ammo)';
+    } else if (perkId === 'missile_seeker') {
+      this.maxMissiles += 2;
+      this.missiles = this.maxMissiles;
+      this.rearmNotice = 'Perk Applied: Heat-Seeking Precision (+2 Missiles)';
+    } else if (perkId === 'titanium_armor') {
+      this.maxPlayerHp += 500;
+      this.playerHp = this.maxPlayerHp;
+      this.rearmNotice = 'Perk Applied: Titanium Composite Armor (+500 HP)';
+    } else if (perkId === 'base_nanites') {
+      this.baseHp = Math.min(this.maxBaseHp, this.baseHp + 400);
+      this.rearmNotice = 'Perk Applied: Nanite Base Repair (+400 Base HP)';
+    } else if (perkId === 'afterburner_turbines') {
+      this.rearmNotice = 'Perk Applied: Afterburner Turbines (Boosted Thrust)';
+    }
+    this.rearmNoticeTimer = 3.0;
+    this.sound.playResupply();
+
+    this.wave++;
+    this.phase = 'playing';
+    this.spawnWave(this.wave);
     this.emitHud();
   }
 
@@ -3777,6 +3820,7 @@ export class PlaneWarsEngine {
       killFeed: this.killFeed,
       leaderRadio: this.leaderRadio,
       rearmNotice: this.rearmNotice,
+      perkChoices: this.phase === 'perk_select' ? this.currentPerkChoices : undefined,
       outOfBoundsWarning: Math.hypot(this.playerPos.x, this.playerPos.z) > 700,
       radarBlips,
       playerRadar: {
@@ -3874,11 +3918,11 @@ export class PlaneWarsEngine {
       if (this.mode !== 'multiplayer' && this.waveClearTimer > 0) {
         this.waveClearTimer -= dt;
         if (this.waveClearTimer <= 0) {
-          this.wave++;
           if (this.mode === 'f16') {
+            this.wave++;
             this.spawnF16Challenger();
           } else {
-            // Auto-rearm gun & missiles every new wave (player + 2 wingmen)
+            // Auto-rearm gun & missiles and trigger Roguelite Perk Selection
             this.bullets = this.maxBullets;
             this.missiles = this.maxMissiles;
             this.missileCooldown = 0;
@@ -3892,10 +3936,9 @@ export class PlaneWarsEngine {
                 ally.state = 'combat';
               }
             }
-            this.rearmNotice = 'New Wave · Gun (120) & Missiles (6) Recharged';
-            this.rearmNoticeTimer = 2.6;
-            this.sound.playResupply();
-            this.spawnWave(this.wave);
+            this.currentPerkChoices = this.getRandomPerks();
+            this.phase = 'perk_select';
+            this.sound.playWaveAlert();
           }
         }
       }

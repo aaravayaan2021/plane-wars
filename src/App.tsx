@@ -131,6 +131,7 @@ export default function App() {
         onVirtualKey={(code, pressed) =>
           engineRef.current?.setVirtualKey(code, pressed)
         }
+        onSelectPerk={(perkId) => engineRef.current?.selectPerk(perkId)}
       />
     </main>
   );

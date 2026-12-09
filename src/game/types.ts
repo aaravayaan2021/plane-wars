@@ -1,6 +1,6 @@
 import type { MultiplayerHudState } from './multiplayerTypes';
 
-export type GamePhase = 'menu' | 'playing' | 'paused' | 'victory' | 'gameover';
+export type GamePhase = 'menu' | 'playing' | 'paused' | 'perk_select' | 'victory' | 'gameover';
 
 export type GameMode = 'normal' | 'f16' | 'multiplayer';
 
@@ -97,4 +97,5 @@ export interface HudState {
   kills: number;
   accuracyPct: number;
   multiplayer: MultiplayerHudState | null;
+  perkChoices?: { id: string; title: string; description: string }[];
 }
