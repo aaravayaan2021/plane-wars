@@ -634,6 +634,44 @@ export class SoundEngine {
     osc.stop(now + 0.27);
   }
 
+  public playSonicBoom(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+
+    // Deep thunderous sub-bass crack
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(32, now + 0.65);
+    oGain.gain.setValueAtTime(0.35, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+    osc.connect(oGain);
+    oGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.72);
+
+    // Supersonic air tearing noise
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(800, now);
+    filter.frequency.exponentialRampToValueAtTime(180, now + 0.8);
+    filter.Q.setValueAtTime(1.2, now);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.28, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.88);
+  }
+
   public dispose(): void {
     if (this.pendingSpeechTimeout !== null && typeof window !== 'undefined') {
       window.clearTimeout(this.pendingSpeechTimeout);
