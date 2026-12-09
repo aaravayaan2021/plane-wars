@@ -4,7 +4,9 @@ export type GamePhase = 'menu' | 'playing' | 'paused' | 'perk_select' | 'victory
 
 export type GameMode = 'normal' | 'f16' | 'multiplayer';
 
-export type EnemyKind = 'scout' | 'bomber' | 'stealth' | 'f16' | 'player';
+export type AircraftClass = 'f35' | 'a10' | 'su57';
+
+export type EnemyKind = 'scout' | 'bomber' | 'stealth' | 'f16' | 'player' | 'tank' | 'aa_gun' | 'carrier';
 
 export interface RadarBlip {
   id: number;
@@ -54,6 +56,7 @@ export interface AllyIndicator {
 export interface HudState {
   phase: GamePhase;
   mode: GameMode;
+  aircraftClass: AircraftClass;
   score: number;
   highScore: number;
   wave: number;

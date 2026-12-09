@@ -25,6 +25,7 @@ import {
 } from './multiplayerTypes';
 import { createParticleGlowTexture, createSkyDomeTexture } from './textures';
 import {
+  AircraftClass,
   AllyIndicator,
   EnemyKind,
   GameMode,
@@ -258,6 +259,7 @@ export class PlaneWarsEngine {
   private readonly maxBaseHp = 1000;
   private playerHp = 900;
   private readonly maxPlayerHp = 900;
+  private aircraftClass: AircraftClass = 'f35';
 
   private bullets = 120;
   private readonly maxBullets = 120;
@@ -689,20 +691,31 @@ export class PlaneWarsEngine {
     return out;
   }
 
-  public startNewGame(mode: GameMode = this.mode): void {
+  public startNewGame(mode: GameMode = this.mode, aircraftClass: AircraftClass = 'f35'): void {
     if (mode !== 'multiplayer') {
       this.disconnectMultiplayer();
     }
     this.clearDynamicEntities();
 
     this.mode = mode;
+    this.aircraftClass = aircraftClass;
+    if (aircraftClass === 'a10') {
+      this.playerHp = 1400;
+      this.bullets = 180;
+      this.missiles = 10;
+    } else if (aircraftClass === 'su57') {
+      this.playerHp = 750;
+      this.bullets = 100;
+      this.missiles = 8;
+    } else {
+      this.playerHp = 900;
+      this.bullets = 120;
+      this.missiles = 6;
+    }
     this.victoryTriggered = false;
     this.score = 0;
     this.wave = 1;
     this.baseHp = this.maxBaseHp;
-    this.playerHp = this.maxPlayerHp;
-    this.bullets = this.maxBullets;
-    this.missiles = this.maxMissiles;
     this.missileCooldown = 0;
     this.flares = this.maxFlares;
     this.flareFireTimer = 0;
@@ -3788,6 +3801,7 @@ export class PlaneWarsEngine {
     this.onHudUpdate({
       phase: this.phase,
       mode: this.mode,
+      aircraftClass: this.aircraftClass,
       score: this.score,
       highScore: this.highScore,
       wave: this.wave,

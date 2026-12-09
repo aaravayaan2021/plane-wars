@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { TacticalHud } from './components/TacticalHud';
 import { PlaneWarsEngine } from './game/PlaneWarsEngine';
-import { GameMode, HudState } from './game/types';
+import { AircraftClass, GameMode, HudState } from './game/types';
 import { PokiSdkHelper } from './game/pokiSdk';
 
 const INITIAL_HUD: HudState = {
@@ -84,8 +84,8 @@ export default function App() {
     prevPhaseRef.current = hud.phase;
   }, [hud.phase]);
 
-  const handleStartGame = (mode: GameMode) => {
-    engineRef.current?.startNewGame(mode);
+  const handleStartGame = (mode: GameMode, aircraftClass: AircraftClass = 'f35') => {
+    engineRef.current?.startNewGame(mode, aircraftClass);
   };
 
   const handleStartMultiplayer = (roomId: string, callsign: string) => {

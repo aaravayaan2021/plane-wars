@@ -18,13 +18,13 @@ import {
   WifiOff,
   Zap,
 } from 'lucide-react';
-import { GameMode, HudState } from '../game/types';
+import { AircraftClass, GameMode, HudState } from '../game/types';
 
 interface TacticalHudProps {
   hud: HudState;
   muted: boolean;
   onToggleMute: () => void;
-  onStartGame: (mode: GameMode) => void;
+  onStartGame: (mode: GameMode, aircraftClass: AircraftClass) => void;
   onStartMultiplayer: (roomId: string, callsign: string) => void;
   onContinueEndless: () => void;
   onReturnMenu: () => void;
@@ -60,6 +60,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [enemyBoxCollapsed, setEnemyBoxCollapsed] = useState(false);
   const [hudThemeIdx, setHudThemeIdx] = useState(0);
+  const [selectedAircraft, setSelectedAircraft] = useState<AircraftClass>('f35');
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [callsign, setCallsign] = useState(() => {
     if (typeof window === 'undefined') return 'Viper-1';
@@ -1185,10 +1186,37 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
             </div>
           </div>
 
-          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {/* Hangar Aircraft Selection */}
+          <div className="mt-4">
+            <div className="text-xs font-semibold text-slate-400 mb-2">Hangar · Select Aircraft:</div>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { id: 'f35', name: 'F-35 Lightning', role: 'Balanced Interceptor', stats: '900 HP · 120 Gun · 6 Missiles' },
+                { id: 'a10', name: 'A-10 Warthog', role: 'Heavy Striker', stats: '1400 HP · 180 Gun · 10 Missiles' },
+                { id: 'su57', name: 'Su-57 Felon', role: 'Supersonic Stealth', stats: '750 HP · 100 Gun · 8 Missiles' },
+              ].map((ac) => (
+                <button
+                  key={ac.id}
+                  type="button"
+                  onClick={() => setSelectedAircraft(ac.id as AircraftClass)}
+                  className={`flex flex-col rounded-lg border p-2.5 text-left transition-all ${
+                    selectedAircraft === ac.id
+                      ? 'border-cyan-400 bg-cyan-950/60 text-white shadow-lg'
+                      : 'border-white/10 bg-slate-900/60 text-slate-400 hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="font-display text-xs font-bold text-slate-100">{ac.name}</span>
+                  <span className="text-[10px] text-cyan-300 mt-0.5">{ac.role}</span>
+                  <span className="text-[9px] text-slate-400 mt-1">{ac.stats}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
               type="button"
-              onClick={() => onStartGame('normal')}
+              onClick={() => onStartGame('normal', selectedAircraft)}
               className="flex flex-col items-start rounded-lg border border-amber-400/50 bg-amber-500/15 p-4 text-left transition-colors hover:bg-amber-500/25 focus-visible:outline-2 focus-visible:outline-amber-300"
             >
               <div className="flex w-full items-center justify-between gap-2">
@@ -1204,7 +1232,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
 
             <button
               type="button"
-              onClick={() => onStartGame('f16')}
+              onClick={() => onStartGame('f16', selectedAircraft)}
               className="flex flex-col items-start rounded-lg border border-orange-400/50 bg-orange-500/15 p-4 text-left transition-colors hover:bg-orange-500/25 focus-visible:outline-2 focus-visible:outline-orange-300"
             >
               <div className="flex w-full items-center justify-between gap-2">
