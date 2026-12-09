@@ -1142,7 +1142,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
 
       {/* CENTER OVERLAYS: Title Menu, Pause, Victory, Game Over */}
       {hud.phase === 'menu' && (
-        <div className="pointer-events-auto mx-auto my-auto w-[min(600px,92vw)] rounded-xl border border-white/15 bg-slate-950/90 p-7 text-slate-100 shadow-2xl">
+        <div className="pointer-events-auto mx-auto my-auto w-[min(580px,92vw)] max-h-[85vh] overflow-y-auto rounded-xl border border-white/15 bg-slate-950/92 p-5 text-slate-100 shadow-2xl">
           <div className="flex items-center justify-between gap-4">
             <h1 className="font-display text-3xl font-bold tracking-tight text-white sm:text-4xl">
               Plane Wars
