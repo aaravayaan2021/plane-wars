@@ -618,7 +618,10 @@ async function startServer(): Promise<void> {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/assets/') || req.path.includes('.')) {
+        return res.status(404).send('Not Found');
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
