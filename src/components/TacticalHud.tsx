@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowUp,
   Check,
   ChevronDown,
@@ -546,14 +545,6 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                 <span className="font-mono-tabular text-xs font-semibold text-slate-100">
                   {hud.lockedTarget.distance}m
                 </span>
-              </div>
-            )}
-
-            {/* Incoming Homing Missile Lock Alert */}
-            {hud.incomingMissileWarning && (
-              <div className="absolute -top-11 left-1/2 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded border border-red-500 bg-red-950/92 px-3 py-1 text-xs font-bold tracking-wide text-red-200 shadow-lg">
-                <AlertTriangle className="h-3.5 w-3.5 text-red-400" />
-                <span>MISSILE LOCK — PRESS O FOR FLARES</span>
               </div>
             )}
           </div>
