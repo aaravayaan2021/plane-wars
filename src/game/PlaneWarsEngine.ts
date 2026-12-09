@@ -516,7 +516,7 @@ export class PlaneWarsEngine {
     this.scene.add(this.airbaseRig.root);
 
     // Build Player Jet + Dynamic Gunfire Light
-    this.playerRig = buildPlayerJet(maxAniso, this.isSoftwareGl);
+    this.playerRig = buildPlayerJet(maxAniso, this.isSoftwareGl, 'player', this.aircraftClass);
     this.playerRig.root.position.copy(this.playerPos);
     this.muzzleLight = new THREE.PointLight(0xfef08a, 0, 28, 2);
     this.muzzleLight.position.set(0, -0.3, -2.5);

@@ -3,7 +3,7 @@ import {
   mergeGeometries,
   mergeVertices,
 } from 'three/addons/utils/BufferGeometryUtils.js';
-import { EnemyKind } from './types';
+import { AircraftClass, EnemyKind } from './types';
 import {
   createAircraftNormalMap,
   createAircraftSkinTexture,
@@ -265,14 +265,22 @@ export function buildPlayerJet(
   maxAniso: number,
   isSoftwareGl: boolean,
   livery: 'player' | 'ally1' | 'ally2' = 'player',
+  aircraftClass: AircraftClass = 'f35',
 ): PlayerJetRig {
   const root = new THREE.Group();
 
-  // Official Lockheed Martin F-35 Lightning II Have Glass V Color Palette
-  // Main RAM airframe: Dark Gunship-Slate Gray (#495058)
-  // RAM sawtooth seams & control-surface edges: Compass Ghost Gray (#717983)
-  // Wingmen keep the exact Have Glass V stealth finish with subtle low-vis squadron tail flash
-  const hullTex = createF35SkinTexture('#495058', '#717983', '#2e343b', maxAniso);
+  let mainColor = '#495058';
+  let edgeColor = '#717983';
+  if (aircraftClass === 'a10') {
+    mainColor = '#3d4438'; // Olive Drab Camo
+    edgeColor = '#5c6352';
+  } else if (aircraftClass === 'su57') {
+    mainColor = '#425263'; // Blue-Gray Digital Stealth
+    edgeColor = '#62758a';
+  }
+
+  // Official Aircraft Color Palette
+  const hullTex = createF35SkinTexture(mainColor, edgeColor, '#2e343b', maxAniso);
   const hullNormal = createF35NormalMap(maxAniso);
   const hullMat = new THREE.MeshPhysicalMaterial({
     map: hullTex,
