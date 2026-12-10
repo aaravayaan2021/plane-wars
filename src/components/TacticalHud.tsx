@@ -31,7 +31,7 @@ interface TacticalHudProps {
   controlMode: ControlMode;
   onChangeControlMode: (mode: ControlMode) => void;
   onToggleMute: () => void;
-  onStartGame: (mode: GameMode, aircraftClass: AircraftClass) => void;
+  onStartGame: (mode: GameMode, aircraftClass: AircraftClass, environment: 'day' | 'sunset' | 'night' | 'storm') => void;
   onStartMultiplayer: (roomId: string, callsign: string) => void;
   onContinueEndless: () => void;
   onReturnMenu: () => void;
@@ -377,6 +377,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
   const [enemyBoxCollapsed, setEnemyBoxCollapsed] = useState(false);
   const [hudThemeIdx, setHudThemeIdx] = useState(0);
   const [selectedAircraft, setSelectedAircraft] = useState<AircraftClass>('f35');
+  const [selectedEnvironment, setSelectedEnvironment] = useState<'day' | 'sunset' | 'night' | 'storm'>('day');
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [callsign, setCallsign] = useState(() => {
     if (typeof window === 'undefined') return 'Viper-1';
@@ -1659,10 +1660,37 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
             </div>
           </div>
 
+          {/* Environment & Weather Selection */}
+          <div className="mt-4">
+            <div className="text-xs font-semibold text-slate-400 mb-2">Environment &amp; Weather:</div>
+            <div className="grid grid-cols-4 gap-2">
+              {[
+                { id: 'day', name: 'Day ☀️', desc: 'Clear Skies' },
+                { id: 'sunset', name: 'Sunset 🌇', desc: 'Golden Hour' },
+                { id: 'night', name: 'Night 🌙', desc: 'Midnight Ops' },
+                { id: 'storm', name: 'Storm ⚡', desc: 'Thunder & Lightning' },
+              ].map((env) => (
+                <button
+                  key={env.id}
+                  type="button"
+                  onClick={() => setSelectedEnvironment(env.id as 'day' | 'sunset' | 'night' | 'storm')}
+                  className={`flex flex-col rounded-lg border p-2 text-center transition-all ${
+                    selectedEnvironment === env.id
+                      ? 'border-cyan-400 bg-cyan-950/60 text-white shadow-lg'
+                      : 'border-white/10 bg-slate-900/60 text-slate-400 hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="font-display text-xs font-bold text-slate-100">{env.name}</span>
+                  <span className="text-[9px] text-cyan-300 mt-0.5">{env.desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
               type="button"
-              onClick={() => onStartGame('normal', selectedAircraft)}
+              onClick={() => onStartGame('normal', selectedAircraft, selectedEnvironment)}
               className="flex flex-col items-start rounded-lg border border-amber-400/50 bg-amber-500/15 p-4 text-left transition-colors hover:bg-amber-500/25 focus-visible:outline-2 focus-visible:outline-amber-300"
             >
               <div className="flex w-full items-center justify-between gap-2">
@@ -1678,7 +1706,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
 
             <button
               type="button"
-              onClick={() => onStartGame('f16', selectedAircraft)}
+              onClick={() => onStartGame('f16', selectedAircraft, selectedEnvironment)}
               className="flex flex-col items-start rounded-lg border border-orange-400/50 bg-orange-500/15 p-4 text-left transition-colors hover:bg-orange-500/25 focus-visible:outline-2 focus-visible:outline-orange-300"
             >
               <div className="flex w-full items-center justify-between gap-2">

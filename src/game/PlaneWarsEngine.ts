@@ -247,6 +247,12 @@ export class PlaneWarsEngine {
   // Game State
   private phase: GamePhase = 'menu';
   private mode: GameMode = 'normal';
+  private environment: 'day' | 'sunset' | 'night' | 'storm' = 'day';
+  private sunLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private rimLight!: THREE.DirectionalLight;
+  private lightningTimer = 0;
+  private lightningFlashDuration = 0;
   private victoryTriggered = false;
   private score = 0;
   private highScore = 0;
@@ -464,6 +470,7 @@ export class PlaneWarsEngine {
     // 3-point warm/cool outdoor lighting rig
     const hemi = new THREE.HemisphereLight(0x9bd0ff, 0x3b4d34, 0.72);
     this.scene.add(hemi);
+    this.hemiLight = hemi;
 
     const sun = new THREE.DirectionalLight(0xfff1d6, 2.15);
     sun.position.set(165, 220, 120);
@@ -480,10 +487,12 @@ export class PlaneWarsEngine {
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.02;
     this.scene.add(sun);
+    this.sunLight = sun;
 
     const rim = new THREE.DirectionalLight(0x93c5fd, 0.55);
     rim.position.set(-140, 80, -160);
     this.scene.add(rim);
+    this.rimLight = rim;
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.glowTexture = createParticleGlowTexture();
@@ -709,7 +718,71 @@ export class PlaneWarsEngine {
     return out;
   }
 
-  public startNewGame(mode: GameMode = this.mode, aircraftClass: AircraftClass = 'f35'): void {
+  public setEnvironment(env: 'day' | 'sunset' | 'night' | 'storm'): void {
+    this.environment = env;
+    if (!this.sunLight || !this.hemiLight || !this.rimLight) return;
+
+    if (env === 'day') {
+      this.hemiLight.color.setHex(0x9bd0ff);
+      this.hemiLight.groundColor.setHex(0x3b4d34);
+      this.hemiLight.intensity = 0.72;
+      this.sunLight.color.setHex(0xfff1d6);
+      this.sunLight.intensity = 2.15;
+      this.rimLight.color.setHex(0x93c5fd);
+      this.rimLight.intensity = 0.55;
+      if (this.scene.fog) {
+        this.scene.fog.color.setHex(0x9fb8cf);
+        (this.scene.fog as THREE.FogExp2).density = 0.00052;
+      }
+      this.renderer.toneMappingExposure = 1.06;
+    } else if (env === 'sunset') {
+      this.hemiLight.color.setHex(0x5b3870);
+      this.hemiLight.groundColor.setHex(0x381e18);
+      this.hemiLight.intensity = 0.6;
+      this.sunLight.color.setHex(0xff6b00);
+      this.sunLight.intensity = 2.8;
+      this.rimLight.color.setHex(0xffb703);
+      this.rimLight.intensity = 0.9;
+      if (this.scene.fog) {
+        this.scene.fog.color.setHex(0x7c3aed);
+        (this.scene.fog as THREE.FogExp2).density = 0.00065;
+      }
+      this.renderer.toneMappingExposure = 1.15;
+    } else if (env === 'night') {
+      this.hemiLight.color.setHex(0x0f172a);
+      this.hemiLight.groundColor.setHex(0x090d16);
+      this.hemiLight.intensity = 0.35;
+      this.sunLight.color.setHex(0x93c5fd);
+      this.sunLight.intensity = 0.75;
+      this.rimLight.color.setHex(0x38bdf8);
+      this.rimLight.intensity = 0.4;
+      if (this.scene.fog) {
+        this.scene.fog.color.setHex(0x090d16);
+        (this.scene.fog as THREE.FogExp2).density = 0.00075;
+      }
+      this.renderer.toneMappingExposure = 1.25;
+    } else if (env === 'storm') {
+      this.hemiLight.color.setHex(0x1e293b);
+      this.hemiLight.groundColor.setHex(0x0f172a);
+      this.hemiLight.intensity = 0.4;
+      this.sunLight.color.setHex(0x64748b);
+      this.sunLight.intensity = 0.9;
+      this.rimLight.color.setHex(0x0ea5e9);
+      this.rimLight.intensity = 0.5;
+      if (this.scene.fog) {
+        this.scene.fog.color.setHex(0x0f172a);
+        (this.scene.fog as THREE.FogExp2).density = 0.0011;
+      }
+      this.renderer.toneMappingExposure = 1.1;
+    }
+  }
+
+  public startNewGame(
+    mode: GameMode = this.mode,
+    aircraftClass: AircraftClass = 'f35',
+    environment: 'day' | 'sunset' | 'night' | 'storm' = 'day',
+  ): void {
+    this.setEnvironment(environment);
     if (mode !== 'multiplayer') {
       this.disconnectMultiplayer();
     }
@@ -3346,24 +3419,38 @@ export class PlaneWarsEngine {
         for (const e of this.enemies) {
           if (m.pos.distanceTo(e.pos) <= e.rig.hitRadius + 1.4) {
             this.damageEnemy(e, 130, m.byPlayer);
-            this.spawnExplosion(m.pos, 1.35);
+            this.spawnExplosion(m.pos, 1.6);
+            this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.3);
+            for (let k = 0; k < 8; k++) {
+              const sparkDir = new THREE.Vector3((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18);
+              this.spawnSmokeTrail(m.pos.clone().addScaledVector(sparkDir, 0.25), Math.random() > 0.5 ? 0xfbbf24 : 0xef4444, 1.8);
+            }
             crashed = true;
             break;
           }
         }
       } else {
         if (m.decoyFlare && m.pos.distanceTo(m.decoyFlare.pos) <= 4.4) {
-          this.spawnExplosion(m.pos, 1.0);
+          this.spawnExplosion(m.pos, 1.1);
           crashed = true;
         } else if (m.pos.distanceTo(this.playerPos) <= 3.4) {
           this.damagePlayer(55);
-          this.spawnExplosion(m.pos, 1.15);
+          this.spawnExplosion(m.pos, 1.5);
+          this.hitFlashTimer = 0.35;
+          this.playerDamagedTimer = 0.4;
+          this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.65);
+          for (let k = 0; k < 8; k++) {
+            this.spawnSmokeTrail(this.playerPos.clone().add(new THREE.Vector3((Math.random()-0.5)*4, (Math.random()-0.5)*4, (Math.random()-0.5)*4)), 0xef4444, 2.0);
+          }
           crashed = true;
         } else {
           for (const ally of this.allies) {
             if (ally.state !== 'down' && m.pos.distanceTo(ally.pos) <= 3.4) {
               this.damageAlly(ally, 55);
-              this.spawnExplosion(m.pos, 1.15);
+              this.spawnExplosion(m.pos, 1.4);
+              for (let k = 0; k < 6; k++) {
+                this.spawnSmokeTrail(ally.pos.clone().add(new THREE.Vector3((Math.random()-0.5)*3, (Math.random()-0.5)*3, (Math.random()-0.5)*3)), 0xfbbf24, 1.6);
+              }
               crashed = true;
               break;
             }
@@ -3438,8 +3525,9 @@ export class PlaneWarsEngine {
 
   private damagePlayer(dmg: number): void {
     this.playerHp = Math.max(0, this.playerHp - dmg);
-    this.playerDamagedTimer = 0.22;
-    this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.38);
+    this.playerDamagedTimer = 0.38;
+    this.hitFlashTimer = 0.3;
+    this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.55);
     this.sound.playBaseHit();
     if (this.playerHp <= 0 && this.phase === 'playing') {
       this.spawnExplosion(this.playerPos, 1.8);
@@ -3851,6 +3939,7 @@ export class PlaneWarsEngine {
       phase: this.phase,
       mode: this.mode,
       aircraftClass: this.aircraftClass,
+      environment: this.environment,
       score: this.score,
       highScore: this.highScore,
       wave: this.wave,
@@ -3959,6 +4048,27 @@ export class PlaneWarsEngine {
     );
 
     if (this.phase === 'playing' || (this.phase === 'paused' && this.mode === 'multiplayer')) {
+      if (this.environment === 'storm') {
+        this.lightningTimer -= dt;
+        if (this.lightningTimer <= 0) {
+          this.lightningTimer = 3 + Math.random() * 6;
+          this.lightningFlashDuration = 0.22;
+          this.sunLight.intensity = 7.5;
+          this.sunLight.color.setHex(0xf0fdf4);
+          setTimeout(() => {
+            this.sound.playThunder();
+          }, 250 + Math.random() * 700);
+        }
+      }
+
+      if (this.lightningFlashDuration > 0) {
+        this.lightningFlashDuration -= dt;
+        if (this.lightningFlashDuration <= 0) {
+          this.sunLight.intensity = this.environment === 'storm' ? 0.9 : 2.15;
+          this.sunLight.color.setHex(this.environment === 'storm' ? 0x64748b : 0xfff1d6);
+        }
+      }
+
       if (this.hitFlashTimer > 0) this.hitFlashTimer -= dt;
       if (this.playerDamagedTimer > 0) this.playerDamagedTimer -= dt;
       if (this.waveBannerTimer > 0) {

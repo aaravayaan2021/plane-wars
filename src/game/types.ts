@@ -59,6 +59,7 @@ export interface HudState {
   phase: GamePhase;
   mode: GameMode;
   aircraftClass: AircraftClass;
+  environment: 'day' | 'sunset' | 'night' | 'storm';
   score: number;
   highScore: number;
   wave: number;

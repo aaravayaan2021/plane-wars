@@ -118,8 +118,8 @@ export default function App() {
   }, []);
 
   const handleStartGame = useCallback(
-    (mode: GameMode, aircraftClass: AircraftClass = 'f35') => {
-      engineRef.current?.startNewGame(mode, aircraftClass);
+    (mode: GameMode, aircraftClass: AircraftClass = 'f35', environment: 'day' | 'sunset' | 'night' | 'storm' = 'day') => {
+      engineRef.current?.startNewGame(mode, aircraftClass, environment);
     },
     [],
   );
