@@ -1,3 +1,5 @@
+import type { AircraftClass } from './types';
+
 export type MultiplayerLivery =
   | 'player'
   | 'ally1'
@@ -11,6 +13,7 @@ export interface PlayerNetSnapshot {
   id: string;
   name: string;
   livery: MultiplayerLivery;
+  aircraftClass: AircraftClass;
   x: number;
   y: number;
   z: number;
@@ -56,6 +59,7 @@ export interface MultiplayerRosterEntry {
   id: string;
   name: string;
   livery: MultiplayerLivery;
+  aircraftClass: AircraftClass;
   hp: number;
   maxHp: number;
   alive: boolean;
@@ -84,6 +88,7 @@ export type ClientToServerMsg =
       type: 'join';
       roomId: string;
       callsign: string;
+      aircraftClass?: AircraftClass;
     }
   | {
       type: 'state';

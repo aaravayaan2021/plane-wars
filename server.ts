@@ -12,6 +12,7 @@ import type {
   PlayerNetSnapshot,
   ServerToClientMsg,
 } from './src/game/multiplayerTypes.ts';
+import type { AircraftClass } from './src/game/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -26,9 +27,15 @@ const LIVERIES: MultiplayerLivery[] = [
   'obsidian',
 ];
 
-const MAX_HP = 900;
-const MAX_BULLETS = 120;
-const MAX_MISSILES = 6;
+const AIRCRAFT_STATS: Record<
+  AircraftClass,
+  { maxHp: number; maxBullets: number; maxMissiles: number }
+> = {
+  f35: { maxHp: 900, maxBullets: 120, maxMissiles: 6 },
+  a10: { maxHp: 1400, maxBullets: 180, maxMissiles: 10 },
+  su57: { maxHp: 750, maxBullets: 100, maxMissiles: 8 },
+};
+
 const MAX_FLARES = 200;
 const MISSILE_COOLDOWN_MS = 950;
 const RESPAWN_DELAY_MS = 3500;
@@ -38,6 +45,7 @@ interface ServerPlayer {
   ws: WebSocket;
   name: string;
   livery: MultiplayerLivery;
+  aircraftClass: AircraftClass;
   slotIndex: number;
   x: number;
   y: number;
@@ -54,7 +62,9 @@ interface ServerPlayer {
   alive: boolean;
   respawnAt: number;
   bullets: number;
+  maxBullets: number;
   missiles: number;
+  maxMissiles: number;
   flares: number;
   lastBulletAt: number;
   lastMissileAt: number;
@@ -134,6 +144,11 @@ function sanitizeCallsign(raw: string | undefined, fallbackNum: number): string 
   return cleaned || `Pilot-${fallbackNum}`;
 }
 
+function sanitizeAircraftClass(raw: string | undefined): AircraftClass {
+  if (raw === 'a10' || raw === 'su57' || raw === 'f35') return raw;
+  return 'f35';
+}
+
 function pickSpawn(slotIndex: number): {
   x: number;
   y: number;
@@ -188,6 +203,7 @@ function toPlayerSnapshot(p: ServerPlayer, now: number): PlayerNetSnapshot {
     id: p.id,
     name: p.name,
     livery: p.livery,
+    aircraftClass: p.aircraftClass,
     x: Number(p.x.toFixed(2)),
     y: Number(p.y.toFixed(2)),
     z: Number(p.z.toFixed(2)),
@@ -326,9 +342,9 @@ function stepRooms(dt: number, now: number): void {
         p.mach = 0.35;
         p.afterburner = false;
         p.barrelRollDir = 0;
-        p.hp = MAX_HP;
-        p.bullets = MAX_BULLETS;
-        p.missiles = MAX_MISSILES;
+        p.hp = p.maxHp;
+        p.bullets = p.maxBullets;
+        p.missiles = p.maxMissiles;
         p.flares = MAX_FLARES;
         p.lastMissileAt = 0;
         p.alive = true;
@@ -341,9 +357,9 @@ function stepRooms(dt: number, now: number): void {
       if (p.alive) {
         const distToRing = Math.hypot(p.x + 14, p.z);
         const needsResupply =
-          p.hp < MAX_HP ||
-          p.bullets < MAX_BULLETS ||
-          p.missiles < MAX_MISSILES ||
+          p.hp < p.maxHp ||
+          p.bullets < p.maxBullets ||
+          p.missiles < p.maxMissiles ||
           p.flares < MAX_FLARES;
         if (
           distToRing < 32 &&
@@ -352,9 +368,9 @@ function stepRooms(dt: number, now: number): void {
           now - p.lastRearmAt >= 4000 &&
           needsResupply
         ) {
-          p.hp = MAX_HP;
-          p.bullets = MAX_BULLETS;
-          p.missiles = MAX_MISSILES;
+          p.hp = p.maxHp;
+          p.bullets = p.maxBullets;
+          p.missiles = p.maxMissiles;
           p.flares = MAX_FLARES;
           p.lastMissileAt = 0;
           p.lastRearmAt = now;
@@ -683,6 +699,8 @@ async function startServer(): Promise<void> {
         const slotIndex = room.nextSlot++;
         const playerId = `p_${nextEntityCounter++}`;
         const callsign = sanitizeCallsign(msg.callsign, slotIndex + 1);
+        const aircraftClass = sanitizeAircraftClass(msg.aircraftClass);
+        const stats = AIRCRAFT_STATS[aircraftClass];
         const spawn = pickSpawn(slotIndex);
 
         const player: ServerPlayer = {
@@ -690,6 +708,7 @@ async function startServer(): Promise<void> {
           ws,
           name: callsign,
           livery: LIVERIES[slotIndex % LIVERIES.length],
+          aircraftClass,
           slotIndex,
           x: spawn.x,
           y: spawn.y,
@@ -701,12 +720,14 @@ async function startServer(): Promise<void> {
           mach: 0.35,
           afterburner: false,
           barrelRollDir: 0,
-          hp: MAX_HP,
-          maxHp: MAX_HP,
+          hp: stats.maxHp,
+          maxHp: stats.maxHp,
           alive: true,
           respawnAt: 0,
-          bullets: MAX_BULLETS,
-          missiles: MAX_MISSILES,
+          bullets: stats.maxBullets,
+          maxBullets: stats.maxBullets,
+          missiles: stats.maxMissiles,
+          maxMissiles: stats.maxMissiles,
           flares: MAX_FLARES,
           lastBulletAt: 0,
           lastMissileAt: 0,
@@ -731,9 +752,9 @@ async function startServer(): Promise<void> {
           ),
           missiles: room.missiles.map(toMissileSnapshot),
           bullets: player.bullets,
-          maxBullets: MAX_BULLETS,
+          maxBullets: player.maxBullets,
           missilesLeft: player.missiles,
-          maxMissiles: MAX_MISSILES,
+          maxMissiles: player.maxMissiles,
           flares: player.flares,
           maxFlares: MAX_FLARES,
         });

@@ -95,6 +95,7 @@ interface RemotePlayerEntity {
   numericId: number;
   name: string;
   livery: MultiplayerLivery;
+  aircraftClass: AircraftClass;
   rig: PlayerJetRig;
   pos: THREE.Vector3;
   targetPos: THREE.Vector3;
@@ -332,6 +333,7 @@ export class PlaneWarsEngine {
   private mpReconnecting = false;
   private mpRoomId = 'ALPHA-1';
   private mpCallsign = 'Pilot-1';
+  private mpAircraftClass: AircraftClass = 'f35';
   private mpSelfId: string | null = null;
   private mpAlive = true;
   private mpRespawnInSec = 0;
@@ -880,7 +882,12 @@ export class PlaneWarsEngine {
     this.emitHud();
   }
 
-  public startMultiplayer(roomId: string, callsign: string): void {
+  public startMultiplayer(
+    roomId: string,
+    callsign: string,
+    aircraftClass: AircraftClass = 'f35',
+    environment: 'day' | 'sunset' | 'night' | 'storm' = 'day',
+  ): void {
     const cleanRoom =
       roomId
         .toUpperCase()
@@ -891,6 +898,7 @@ export class PlaneWarsEngine {
     this.disconnectMultiplayer();
     this.mpRoomId = cleanRoom;
     this.mpCallsign = cleanName;
+    this.mpAircraftClass = aircraftClass;
     this.mpWantConnect = true;
 
     if (typeof window !== 'undefined') {
@@ -903,7 +911,7 @@ export class PlaneWarsEngine {
       }
     }
 
-    this.startNewGame('multiplayer', 'f35');
+    this.startNewGame('multiplayer', aircraftClass, environment);
     this.connectMultiplayerSocket();
   }
 
@@ -939,6 +947,7 @@ export class PlaneWarsEngine {
         type: 'join',
         roomId: this.mpRoomId,
         callsign: this.mpCallsign,
+        aircraftClass: this.mpAircraftClass,
       });
       this.sendNet({ type: 'ping', t: performance.now() });
     };
@@ -1025,10 +1034,11 @@ export class PlaneWarsEngine {
 
   private upsertRemotePlayer(snap: PlayerNetSnapshot, snapImmediate = false): void {
     if (snap.id === this.mpSelfId) return;
+    const remoteClass: AircraftClass = snap.aircraftClass ?? 'f35';
     let rp = this.remotePlayers.get(snap.id);
     if (!rp) {
       const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-      const rig = buildPlayerJet(maxAniso, this.isSoftwareGl, snap.livery);
+      const rig = buildPlayerJet(maxAniso, this.isSoftwareGl, snap.livery, remoteClass);
       rig.root.position.set(snap.x, snap.y, snap.z);
       rig.root.rotation.set(snap.pitch, snap.heading, snap.roll, 'YXZ');
       rig.root.visible = snap.alive;
@@ -1039,6 +1049,7 @@ export class PlaneWarsEngine {
         numericId: this.nextEntityId++,
         name: snap.name,
         livery: snap.livery,
+        aircraftClass: remoteClass,
         rig,
         pos: new THREE.Vector3(snap.x, snap.y, snap.z),
         targetPos: new THREE.Vector3(snap.x, snap.y, snap.z),
@@ -1115,6 +1126,7 @@ export class PlaneWarsEngine {
 
       if (isSelf) {
         this.playerHp = snap.hp;
+        this.maxPlayerHp = snap.maxHp;
         this.kills = snap.kills;
         this.score = snap.score;
         this.mpDeaths = snap.deaths;
@@ -1141,6 +1153,7 @@ export class PlaneWarsEngine {
         id: snap.id,
         name: snap.name,
         livery: snap.livery,
+        aircraftClass: snap.aircraftClass ?? 'f35',
         hp: snap.hp,
         maxHp: snap.maxHp,
         alive: snap.alive,
@@ -1212,7 +1225,9 @@ export class PlaneWarsEngine {
         this.mpSelfId = msg.playerId;
         this.mpRoomId = msg.roomId;
         this.bullets = msg.bullets;
+        this.maxBullets = msg.maxBullets;
         this.missiles = msg.missilesLeft;
+        this.maxMissiles = msg.maxMissiles;
         this.flares = msg.flares;
         this.syncWingMissiles();
         this.reconcileMultiplayerPlayers(msg.players, true);
@@ -1310,7 +1325,7 @@ export class PlaneWarsEngine {
           this.missileCooldown = 0;
           this.syncWingMissiles();
           this.rearmNotice =
-            'Island Rings · Health, Gun (120), Missiles (6) & Flares (200) Recharged';
+            `Island Rings · Health, Gun (${this.maxBullets}), Missiles (${this.maxMissiles}) & Flares (${this.maxFlares}) Recharged`;
           this.rearmNoticeTimer = 2.5;
           this.sound.playResupply();
         }

@@ -27,6 +27,7 @@ const INITIAL_HUD: HudState = {
   phase: 'menu',
   mode: 'normal',
   aircraftClass: 'f35',
+  environment: 'day',
   score: 0,
   highScore: 0,
   wave: 1,
@@ -124,9 +125,17 @@ export default function App() {
     [],
   );
 
-  const handleStartMultiplayer = useCallback((roomId: string, callsign: string) => {
-    engineRef.current?.startMultiplayer(roomId, callsign);
-  }, []);
+  const handleStartMultiplayer = useCallback(
+    (
+      roomId: string,
+      callsign: string,
+      aircraftClass: AircraftClass = 'f35',
+      environment: 'day' | 'sunset' | 'night' | 'storm' = 'day',
+    ) => {
+      engineRef.current?.startMultiplayer(roomId, callsign, aircraftClass, environment);
+    },
+    [],
+  );
 
   const handleContinueEndless = useCallback(() => {
     engineRef.current?.continueEndless();

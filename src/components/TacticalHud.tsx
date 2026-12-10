@@ -32,7 +32,12 @@ interface TacticalHudProps {
   onChangeControlMode: (mode: ControlMode) => void;
   onToggleMute: () => void;
   onStartGame: (mode: GameMode, aircraftClass: AircraftClass, environment: 'day' | 'sunset' | 'night' | 'storm') => void;
-  onStartMultiplayer: (roomId: string, callsign: string) => void;
+  onStartMultiplayer: (
+    roomId: string,
+    callsign: string,
+    aircraftClass: AircraftClass,
+    environment: 'day' | 'sunset' | 'night' | 'storm',
+  ) => void;
   onContinueEndless: () => void;
   onReturnMenu: () => void;
   onTogglePause: () => void;
@@ -1130,6 +1135,13 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                               <span className="truncate font-semibold text-slate-100">
                                 {p.name} {p.isSelf ? '(You)' : ''}
                               </span>
+                              <span className="shrink-0 rounded border border-white/15 bg-slate-800/90 px-1 py-0.5 font-mono-tabular text-[9px] font-bold uppercase text-cyan-300">
+                                {p.aircraftClass === 'a10'
+                                  ? 'A-10'
+                                  : p.aircraftClass === 'su57'
+                                    ? 'Su-57'
+                                    : 'F-35'}
+                              </span>
                             </div>
                             <span className="font-mono-tabular shrink-0 text-[11px] text-slate-300">
                               {p.kills}K / {p.deaths}D
@@ -1765,11 +1777,24 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
               />
               <button
                 type="button"
-                onClick={() => onStartMultiplayer(roomId || 'ALPHA-1', callsign || 'Pilot-1')}
+                onClick={() =>
+                  onStartMultiplayer(
+                    roomId || 'ALPHA-1',
+                    callsign || 'Pilot-1',
+                    selectedAircraft,
+                    selectedEnvironment,
+                  )
+                }
                 className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-cyan-300"
               >
                 <Users className="h-3.5 w-3.5" />
-                Launch Multiplayer
+                Launch Multiplayer (
+                {selectedAircraft === 'a10'
+                  ? 'A-10'
+                  : selectedAircraft === 'su57'
+                    ? 'Su-57'
+                    : 'F-35'}
+                )
               </button>
             </div>
           </div>
@@ -1868,7 +1893,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
             {hud.mode !== 'multiplayer' ? (
               <button
                 type="button"
-                onClick={() => onStartGame(hud.mode, hud.aircraftClass)}
+                onClick={() => onStartGame(hud.mode, hud.aircraftClass, hud.environment)}
                 className="flex items-center gap-2 rounded-lg border border-white/15 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-100 hover:bg-slate-700"
               >
                 <RotateCcw className="h-4 w-4" />
@@ -1940,7 +1965,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
             </button>
             <button
               type="button"
-              onClick={() => onStartGame(hud.mode, hud.aircraftClass)}
+              onClick={() => onStartGame(hud.mode, hud.aircraftClass, hud.environment)}
               className="flex items-center gap-2 rounded-lg border border-white/20 bg-slate-800 px-4 py-2.5 text-sm font-bold text-slate-100 transition-colors hover:bg-slate-700"
             >
               <RotateCcw className="h-4 w-4" />
@@ -2004,7 +2029,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
             </button>
             <button
               type="button"
-              onClick={() => onStartGame(hud.mode, hud.aircraftClass)}
+              onClick={() => onStartGame(hud.mode, hud.aircraftClass, hud.environment)}
               className="flex items-center gap-2 rounded-lg bg-amber-500 px-5 py-2.5 text-sm font-bold text-slate-950 transition-colors hover:bg-amber-400"
             >
               <RotateCcw className="h-4 w-4" />
