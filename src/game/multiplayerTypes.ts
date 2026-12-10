@@ -1,4 +1,11 @@
-export type MultiplayerLivery = 'player' | 'ally1' | 'ally2';
+export type MultiplayerLivery =
+  | 'player'
+  | 'ally1'
+  | 'ally2'
+  | 'crimson'
+  | 'gold'
+  | 'arctic'
+  | 'obsidian';
 
 export interface PlayerNetSnapshot {
   id: string;

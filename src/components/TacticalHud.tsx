@@ -1,15 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowUp,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
   Crosshair,
+  Flame,
+  Monitor,
   Pause,
   Play,
   RotateCcw,
+  RotateCw,
   Shield,
+  Tablet,
   Trophy,
   Users,
   Volume2,
@@ -18,11 +23,13 @@ import {
   WifiOff,
   Zap,
 } from 'lucide-react';
-import { AircraftClass, GameMode, HudState } from '../game/types';
+import { AircraftClass, ControlMode, GameMode, HudState } from '../game/types';
 
 interface TacticalHudProps {
   hud: HudState;
   muted: boolean;
+  controlMode: ControlMode;
+  onChangeControlMode: (mode: ControlMode) => void;
   onToggleMute: () => void;
   onStartGame: (mode: GameMode, aircraftClass: AircraftClass) => void;
   onStartMultiplayer: (roomId: string, callsign: string) => void;
@@ -32,6 +39,7 @@ interface TacticalHudProps {
   onToggleCockpit: () => void;
   onTriggerMissile: () => void;
   onVirtualKey: (code: string, pressed: boolean) => void;
+  onJoystick: (nx: number, ny: number) => void;
   onSelectPerk: (perkId: string) => void;
 }
 
@@ -43,9 +51,316 @@ const HUD_THEMES = [
 
 const CALLSIGN_KEY = 'plane_wars_callsign_v1';
 
+interface TabletHoldButtonProps {
+  keyCode: string;
+  onVirtualKey: (code: string, pressed: boolean) => void;
+  disabled?: boolean;
+  className: string;
+  ariaLabel: string;
+  children: React.ReactNode;
+}
+
+const TabletHoldButton: React.FC<TabletHoldButtonProps> = ({
+  keyCode,
+  onVirtualKey,
+  disabled = false,
+  className,
+  ariaLabel,
+  children,
+}) => {
+  const activePointerId = useRef<number | null>(null);
+  const [pressed, setPressed] = useState(false);
+  const onVirtualKeyRef = useRef(onVirtualKey);
+  onVirtualKeyRef.current = onVirtualKey;
+
+  useEffect(() => {
+    return () => {
+      if (activePointerId.current !== null) {
+        activePointerId.current = null;
+        onVirtualKeyRef.current(keyCode, false);
+      }
+    };
+  }, [keyCode]);
+
+  const release = (pointerId?: number) => {
+    if (pointerId !== undefined && activePointerId.current !== pointerId) return;
+    if (activePointerId.current !== null) {
+      activePointerId.current = null;
+      setPressed(false);
+      onVirtualKeyRef.current(keyCode, false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      aria-label={ariaLabel}
+      disabled={disabled}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        if (disabled) return;
+        e.preventDefault();
+        if (activePointerId.current !== null) return;
+        activePointerId.current = e.pointerId;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore pointer capture failure
+        }
+        setPressed(true);
+        onVirtualKeyRef.current(keyCode, true);
+      }}
+      onPointerUp={(e) => release(e.pointerId)}
+      onPointerCancel={(e) => release(e.pointerId)}
+      onLostPointerCapture={(e) => release(e.pointerId)}
+      className={`${className} touch-none select-none ${
+        pressed ? 'scale-95 brightness-125' : ''
+      }`}
+    >
+      {children}
+    </button>
+  );
+};
+
+interface TabletFlightControlsProps {
+  hud: HudState;
+  missileReady: boolean;
+  onJoystick: (nx: number, ny: number) => void;
+  onVirtualKey: (code: string, pressed: boolean) => void;
+  onTriggerMissile: () => void;
+}
+
+const TabletFlightControls: React.FC<TabletFlightControlsProps> = ({
+  hud,
+  missileReady,
+  onJoystick,
+  onVirtualKey,
+  onTriggerMissile,
+}) => {
+  const padRef = useRef<HTMLDivElement | null>(null);
+  const joyPointerId = useRef<number | null>(null);
+  const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({
+    x: 0,
+    y: 0,
+  });
+
+  const onJoystickRef = useRef(onJoystick);
+  onJoystickRef.current = onJoystick;
+
+  useEffect(() => {
+    return () => {
+      joyPointerId.current = null;
+      onJoystickRef.current(0, 0);
+    };
+  }, []);
+
+  const updateStickFromClient = useCallback((clientX: number, clientY: number) => {
+    const pad = padRef.current;
+    if (!pad) return;
+    const rect = pad.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const maxRadius = rect.width * 0.36;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxRadius && dist > 0) {
+      const scale = maxRadius / dist;
+      dx *= scale;
+      dy *= scale;
+    }
+    setKnobOffset({ x: dx, y: dy });
+    onJoystickRef.current(dx / maxRadius, dy / maxRadius);
+  }, []);
+
+  const releaseJoystick = useCallback((pointerId?: number) => {
+    if (pointerId !== undefined && joyPointerId.current !== pointerId) return;
+    if (joyPointerId.current !== null) {
+      joyPointerId.current = null;
+      setKnobOffset({ x: 0, y: 0 });
+      onJoystickRef.current(0, 0);
+    }
+  }, []);
+
+  return (
+    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between px-4 pb-4 sm:px-6 sm:pb-5">
+      {/* Left Cluster: Analog Flight Joystick + Climb / Dive */}
+      <div className="pointer-events-auto flex items-end gap-3">
+        <div
+          ref={padRef}
+          role="slider"
+          aria-label="Flight Joystick"
+          aria-valuetext={`${Math.round(knobOffset.x)}, ${Math.round(knobOffset.y)}`}
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            if (joyPointerId.current !== null) return;
+            joyPointerId.current = e.pointerId;
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Ignore pointer capture errors
+            }
+            updateStickFromClient(e.clientX, e.clientY);
+          }}
+          onPointerMove={(e) => {
+            if (joyPointerId.current !== e.pointerId) return;
+            e.preventDefault();
+            updateStickFromClient(e.clientX, e.clientY);
+          }}
+          onPointerUp={(e) => releaseJoystick(e.pointerId)}
+          onPointerCancel={(e) => releaseJoystick(e.pointerId)}
+          onLostPointerCapture={(e) => releaseJoystick(e.pointerId)}
+          className="relative flex h-36 w-36 touch-none select-none items-center justify-center rounded-full border-2 border-sky-400/50 bg-slate-950/75 shadow-2xl backdrop-blur-sm sm:h-40 sm:w-40"
+        >
+          {/* Crosshair & outer guide ring */}
+          <div className="pointer-events-none absolute inset-4 rounded-full border border-sky-400/20" />
+          <div className="pointer-events-none absolute inset-x-5 top-1/2 h-px bg-sky-400/20" />
+          <div className="pointer-events-none absolute inset-y-5 left-1/2 w-px bg-sky-400/20" />
+          <span className="pointer-events-none absolute top-1.5 text-[9px] font-bold tracking-wider text-sky-300/80">
+            BOOST
+          </span>
+          <span className="pointer-events-none absolute bottom-1.5 text-[9px] font-bold tracking-wider text-slate-400/80">
+            BRAKE
+          </span>
+
+          {/* Movable thumb stick puck */}
+          <div
+            className="pointer-events-none flex h-14 w-14 items-center justify-center rounded-full border-2 border-sky-300 bg-sky-500/35 shadow-lg"
+            style={{
+              transform: `translate3d(${knobOffset.x}px, ${knobOffset.y}px, 0)`,
+            }}
+          >
+            <div className="h-4 w-4 rounded-full bg-sky-200/90" />
+          </div>
+        </div>
+
+        {/* Climb & Dive Altitude Controls */}
+        <div className="flex flex-col gap-2">
+          <TabletHoldButton
+            keyCode="KeyP"
+            onVirtualKey={onVirtualKey}
+            ariaLabel="Climb altitude"
+            className="flex min-h-[52px] min-w-[60px] flex-col items-center justify-center rounded-xl border border-sky-400/45 bg-slate-950/85 px-2.5 py-2 text-sky-200 shadow-lg transition-transform hover:bg-slate-900"
+          >
+            <ArrowUp className="h-4 w-4" />
+            <span className="mt-0.5 text-[10px] font-bold tracking-wide">CLIMB</span>
+          </TabletHoldButton>
+
+          <TabletHoldButton
+            keyCode="KeyL"
+            onVirtualKey={onVirtualKey}
+            ariaLabel="Dive altitude"
+            className="flex min-h-[52px] min-w-[60px] flex-col items-center justify-center rounded-xl border border-white/20 bg-slate-950/85 px-2.5 py-2 text-slate-200 shadow-lg transition-transform hover:bg-slate-900"
+          >
+            <ArrowDown className="h-4 w-4" />
+            <span className="mt-0.5 text-[10px] font-bold tracking-wide">DIVE</span>
+          </TabletHoldButton>
+        </div>
+      </div>
+
+      {/* Right Cluster: 2 Barrel Roll Buttons + Flare + Missile + Gun */}
+      <div className="pointer-events-auto flex flex-col items-end gap-2.5">
+        {/* Top Row: Roll Left, Roll Right, Flare */}
+        <div className="flex items-center gap-2">
+          <TabletHoldButton
+            keyCode="KeyA"
+            onVirtualKey={onVirtualKey}
+            ariaLabel="Barrel Roll Left"
+            className="flex min-h-[54px] min-w-[68px] flex-col items-center justify-center rounded-xl border border-sky-400/60 bg-slate-950/88 px-3 py-1.5 text-sky-200 shadow-lg transition-transform"
+          >
+            <RotateCcw className="h-4 w-4 text-sky-300" />
+            <span className="mt-0.5 text-[10px] font-bold tracking-wide">ROLL L</span>
+          </TabletHoldButton>
+
+          <TabletHoldButton
+            keyCode="KeyD"
+            onVirtualKey={onVirtualKey}
+            ariaLabel="Barrel Roll Right"
+            className="flex min-h-[54px] min-w-[68px] flex-col items-center justify-center rounded-xl border border-sky-400/60 bg-slate-950/88 px-3 py-1.5 text-sky-200 shadow-lg transition-transform"
+          >
+            <RotateCw className="h-4 w-4 text-sky-300" />
+            <span className="mt-0.5 text-[10px] font-bold tracking-wide">ROLL R</span>
+          </TabletHoldButton>
+
+          <TabletHoldButton
+            keyCode="KeyO"
+            onVirtualKey={onVirtualKey}
+            disabled={hud.flares === 0}
+            ariaLabel="Deploy Flares"
+            className={`flex min-h-[54px] min-w-[70px] flex-col items-center justify-center rounded-xl border px-3 py-1.5 shadow-lg transition-transform ${
+              hud.flares > 0
+                ? 'border-orange-400/75 bg-orange-950/85 text-orange-200'
+                : 'border-white/10 bg-slate-950/70 text-slate-500'
+            }`}
+          >
+            <Flame className="h-4 w-4" />
+            <span className="mt-0.5 font-mono-tabular text-[10px] font-bold">
+              FLARE {hud.flares}
+            </span>
+          </TabletHoldButton>
+        </div>
+
+        {/* Bottom Row: Missile + Gun */}
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            aria-label="Fire Missile"
+            disabled={hud.missiles === 0 || !missileReady}
+            onContextMenu={(e) => e.preventDefault()}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              if (hud.missiles > 0 && missileReady) {
+                onTriggerMissile();
+              }
+            }}
+            className={`flex min-h-[68px] min-w-[92px] touch-none select-none flex-col items-center justify-center rounded-2xl border-2 px-3.5 py-2 shadow-xl transition-transform active:scale-95 ${
+              hud.missiles > 0 && missileReady
+                ? 'border-red-400 bg-red-950/90 text-red-100'
+                : 'border-white/15 bg-slate-950/75 text-slate-500'
+            }`}
+          >
+            <Crosshair className="h-5 w-5 text-red-400" />
+            <span className="mt-0.5 text-xs font-extrabold tracking-wide">
+              MISSILE
+            </span>
+            <span className="font-mono-tabular text-[10px] text-red-200/90">
+              {hud.missiles === 0
+                ? 'EMPTY'
+                : missileReady
+                  ? `${hud.missiles}/${hud.maxMissiles} RDY`
+                  : `${hud.missileCooldown.toFixed(1)}s`}
+            </span>
+          </button>
+
+          <TabletHoldButton
+            keyCode="Space"
+            onVirtualKey={onVirtualKey}
+            disabled={hud.bullets === 0}
+            ariaLabel="Fire Minigun"
+            className={`flex min-h-[68px] min-w-[98px] flex-col items-center justify-center rounded-2xl border-2 px-4 py-2 shadow-xl transition-transform ${
+              hud.bullets > 0
+                ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                : 'border-white/15 bg-slate-950/75 text-slate-500'
+            }`}
+          >
+            <Zap className="h-5 w-5 text-amber-300" />
+            <span className="mt-0.5 text-xs font-extrabold tracking-wide">GUN</span>
+            <span className="font-mono-tabular text-[10px] text-amber-200/90">
+              {hud.bullets}/{hud.maxBullets}
+            </span>
+          </TabletHoldButton>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
   hud,
   muted,
+  controlMode,
+  onChangeControlMode,
   onToggleMute,
   onStartGame,
   onStartMultiplayer,
@@ -55,6 +370,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
   onToggleCockpit,
   onTriggerMissile,
   onVirtualKey,
+  onJoystick,
   onSelectPerk,
 }) => {
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -1113,7 +1429,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
               type="button"
               onClick={onToggleMute}
               aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/15 bg-slate-950/85 text-slate-200 transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-sky-400"
+              className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/15 bg-slate-950/85 text-slate-200 transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-sky-400"
             >
               {muted ? (
                 <VolumeX className="h-4 w-4 text-slate-400" />
@@ -1123,18 +1439,67 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
             </button>
 
             {(hud.phase === 'playing' || hud.phase === 'paused') && (
-              <button
-                type="button"
-                onClick={onTogglePause}
-                aria-label={hud.phase === 'paused' ? 'Resume game' : 'Pause game'}
-                className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/15 bg-slate-950/85 text-slate-200 transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-sky-400"
-              >
-                {hud.phase === 'paused' ? (
-                  <Play className="h-4 w-4 text-emerald-400" />
-                ) : (
-                  <Pause className="h-4 w-4 text-slate-200" />
+              <>
+                <button
+                  type="button"
+                  onClick={onTogglePause}
+                  aria-label={hud.phase === 'paused' ? 'Resume game' : 'Pause game'}
+                  className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/15 bg-slate-950/85 text-slate-200 transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-sky-400"
+                >
+                  {hud.phase === 'paused' ? (
+                    <Play className="h-4 w-4 text-emerald-400" />
+                  ) : (
+                    <Pause className="h-4 w-4 text-slate-200" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onChangeControlMode(controlMode === 'tablet' ? 'computer' : 'tablet');
+                  }}
+                  aria-label={`Switch to ${controlMode === 'tablet' ? 'Computer' : 'Tablet'} mode`}
+                  title={controlMode === 'tablet' ? 'Tablet Mode Active (Tap for Computer Mode)' : 'Computer Mode Active (Tap for Tablet Mode)'}
+                  className={`flex h-11 w-11 flex-col items-center justify-center rounded-lg border text-[9px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                    controlMode === 'tablet'
+                      ? 'border-cyan-400/60 bg-cyan-950/85 text-cyan-200 hover:bg-cyan-900/80'
+                      : 'border-white/15 bg-slate-950/85 text-slate-200 hover:bg-slate-800'
+                  }`}
+                >
+                  {controlMode === 'tablet' ? (
+                    <Tablet className="h-3.5 w-3.5 text-cyan-300" />
+                  ) : (
+                    <Monitor className="h-3.5 w-3.5 text-sky-300" />
+                  )}
+                  <span className="mt-0.5 leading-none">
+                    {controlMode === 'tablet' ? 'TAB' : 'PC'}
+                  </span>
+                </button>
+
+                {controlMode === 'tablet' && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onToggleCockpit();
+                    }}
+                    aria-label={hud.cockpitView ? 'Switch to Chase camera' : 'Switch to Cockpit view'}
+                    className={`flex h-11 w-11 flex-col items-center justify-center rounded-lg border text-[9px] font-bold transition-colors ${
+                      hud.cockpitView
+                        ? 'border-emerald-400/70 bg-emerald-950/85 text-emerald-300'
+                        : 'border-white/15 bg-slate-950/85 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Crosshair className="h-3.5 w-3.5" />
+                    <span className="mt-0.5 leading-none">
+                      {hud.cockpitView ? 'CAM' : 'CKPT'}
+                    </span>
+                  </button>
                 )}
-              </button>
+              </>
             )}
           </div>
         </div>
@@ -1155,36 +1520,117 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
           </div>
 
           <p className="mt-3 text-sm leading-relaxed text-slate-300">
-            Pilot your F-35 Lightning II over the island. Line targets inside your
+            Choose your aircraft and controls, then take flight over the island. Line targets inside your
             aim circle until it turns red, then lock missiles or fire miniguns.
           </p>
 
-          <div className="mt-4 grid grid-cols-2 gap-3 rounded-lg border border-white/10 bg-slate-900/75 p-4 text-xs sm:grid-cols-4">
-            <div>
-              <div className="font-semibold text-slate-100">Arrow Keys</div>
-              <div className="mt-0.5 text-slate-400">
-                Forward / Back / Turn
-              </div>
+          {/* Computer Mode vs Tablet Mode Picker */}
+          <div className="mt-4">
+            <div className="mb-2 text-xs font-semibold text-slate-400">
+              Controls Mode:
             </div>
-            <div>
-              <div className="font-semibold text-sky-300">A / D · P / L · K</div>
-              <div className="mt-0.5 text-slate-400">
-                Barrel Roll · Climb/Dive · Look Back
-              </div>
-            </div>
-            <div>
-              <div className="font-semibold text-amber-300">Spacebar</div>
-              <div className="mt-0.5 text-slate-400">
-                Miniguns (120 · No Cooldown)
-              </div>
-            </div>
-            <div>
-              <div className="font-semibold text-red-400">Enter / O</div>
-              <div className="mt-0.5 text-slate-400">
-                Missiles (6) · Flares (200)
-              </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => onChangeControlMode('computer')}
+                className={`flex min-h-[48px] items-center gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-all ${
+                  controlMode === 'computer'
+                    ? 'border-sky-400 bg-sky-950/60 text-white shadow-lg'
+                    : 'border-white/10 bg-slate-900/60 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <Monitor
+                  className={`h-5 w-5 shrink-0 ${
+                    controlMode === 'computer' ? 'text-sky-300' : 'text-slate-400'
+                  }`}
+                />
+                <div>
+                  <div className="font-display text-xs font-bold">Computer Mode</div>
+                  <div className="text-[10px] text-slate-400">
+                    Keyboard Flight Controls
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onChangeControlMode('tablet')}
+                className={`flex min-h-[48px] items-center gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-all ${
+                  controlMode === 'tablet'
+                    ? 'border-cyan-400 bg-cyan-950/60 text-white shadow-lg'
+                    : 'border-white/10 bg-slate-900/60 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <Tablet
+                  className={`h-5 w-5 shrink-0 ${
+                    controlMode === 'tablet' ? 'text-cyan-300' : 'text-slate-400'
+                  }`}
+                />
+                <div>
+                  <div className="font-display text-xs font-bold">Tablet Mode</div>
+                  <div className="text-[10px] text-slate-400">
+                    Joystick &amp; Touch Buttons
+                  </div>
+                </div>
+              </button>
             </div>
           </div>
+
+          {controlMode === 'computer' ? (
+            <div className="mt-3 grid grid-cols-2 gap-3 rounded-lg border border-white/10 bg-slate-900/75 p-3.5 text-xs sm:grid-cols-4">
+              <div>
+                <div className="font-semibold text-slate-100">Arrow Keys</div>
+                <div className="mt-0.5 text-slate-400">
+                  Forward / Back / Turn
+                </div>
+              </div>
+              <div>
+                <div className="font-semibold text-sky-300">A / D · P / L · K</div>
+                <div className="mt-0.5 text-slate-400">
+                  Barrel Roll · Climb/Dive · Look Back
+                </div>
+              </div>
+              <div>
+                <div className="font-semibold text-amber-300">Spacebar</div>
+                <div className="mt-0.5 text-slate-400">
+                  Miniguns (No Cooldown)
+                </div>
+              </div>
+              <div>
+                <div className="font-semibold text-red-400">Enter / O</div>
+                <div className="mt-0.5 text-slate-400">
+                  Missiles · Flares (200)
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3 grid grid-cols-2 gap-3 rounded-lg border border-cyan-500/25 bg-slate-900/75 p-3.5 text-xs sm:grid-cols-4">
+              <div>
+                <div className="font-semibold text-sky-300">Flight Joystick</div>
+                <div className="mt-0.5 text-slate-400">
+                  Turn · Boost · Brake
+                </div>
+              </div>
+              <div>
+                <div className="font-semibold text-cyan-300">ROLL L / ROLL R</div>
+                <div className="mt-0.5 text-slate-400">
+                  Left / Right Barrel Roll
+                </div>
+              </div>
+              <div>
+                <div className="font-semibold text-amber-300">GUN &amp; MISSILE</div>
+                <div className="mt-0.5 text-slate-400">
+                  Hold Gun · Tap Missile
+                </div>
+              </div>
+              <div>
+                <div className="font-semibold text-orange-300">FLARE &amp; CLIMB</div>
+                <div className="mt-0.5 text-slate-400">
+                  200 Flares · Up / Down
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Hangar Aircraft Selection */}
           <div className="mt-4">
@@ -1355,7 +1801,34 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                 ? `F-16 Duel ${hud.wave} / 50 · Kills ${hud.kills} / 50`
                 : `Wave ${hud.wave} · Kills ${hud.kills} · Base Integrity ${basePct}%`}
           </p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onChangeControlMode('computer')}
+              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${
+                controlMode === 'computer'
+                  ? 'border-sky-400 bg-sky-950/65 text-sky-200'
+                  : 'border-white/15 bg-slate-900 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Monitor className="h-4 w-4" />
+              Computer Mode
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeControlMode('tablet')}
+              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${
+                controlMode === 'tablet'
+                  ? 'border-cyan-400 bg-cyan-950/65 text-cyan-200'
+                  : 'border-white/15 bg-slate-900 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Tablet className="h-4 w-4" />
+              Tablet Mode
+            </button>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
               onClick={onTogglePause}
@@ -1367,7 +1840,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
             {hud.mode !== 'multiplayer' ? (
               <button
                 type="button"
-                onClick={() => onStartGame(hud.mode)}
+                onClick={() => onStartGame(hud.mode, hud.aircraftClass)}
                 className="flex items-center gap-2 rounded-lg border border-white/15 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-100 hover:bg-slate-700"
               >
                 <RotateCcw className="h-4 w-4" />
@@ -1439,7 +1912,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
             </button>
             <button
               type="button"
-              onClick={() => onStartGame(hud.mode)}
+              onClick={() => onStartGame(hud.mode, hud.aircraftClass)}
               className="flex items-center gap-2 rounded-lg border border-white/20 bg-slate-800 px-4 py-2.5 text-sm font-bold text-slate-100 transition-colors hover:bg-slate-700"
             >
               <RotateCcw className="h-4 w-4" />
@@ -1503,7 +1976,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
             </button>
             <button
               type="button"
-              onClick={() => onStartGame(hud.mode)}
+              onClick={() => onStartGame(hud.mode, hud.aircraftClass)}
               className="flex items-center gap-2 rounded-lg bg-amber-500 px-5 py-2.5 text-sm font-bold text-slate-950 transition-colors hover:bg-amber-400"
             >
               <RotateCcw className="h-4 w-4" />
@@ -1513,8 +1986,21 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
         </div>
       )}
 
-      {/* BOTTOM COLLAPSIBLE WEAPON & FLIGHT DOCK */}
-      {hud.phase !== 'menu' ? (
+      {/* TABLET MULTI-TOUCH FLIGHT & WEAPON CONTROLS */}
+      {hud.phase === 'playing' &&
+        controlMode === 'tablet' &&
+        (hud.mode !== 'multiplayer' || hud.multiplayer?.alive !== false) && (
+          <TabletFlightControls
+            hud={hud}
+            missileReady={missileReady}
+            onJoystick={onJoystick}
+            onVirtualKey={onVirtualKey}
+            onTriggerMissile={onTriggerMissile}
+          />
+        )}
+
+      {/* BOTTOM COLLAPSIBLE WEAPON & FLIGHT DOCK (Computer Mode) */}
+      {hud.phase !== 'menu' && controlMode === 'computer' ? (
         <div className="flex flex-col items-center pb-4">
           <button
             type="button"

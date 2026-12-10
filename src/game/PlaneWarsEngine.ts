@@ -258,13 +258,15 @@ export class PlaneWarsEngine {
   private baseHp = 1000;
   private readonly maxBaseHp = 1000;
   private playerHp = 900;
-  private readonly maxPlayerHp = 900;
+  private maxPlayerHp = 900;
   private aircraftClass: AircraftClass = 'f35';
+  private builtAircraftClass: AircraftClass = 'f35';
+  private turbineSpeedMult = 1;
 
   private bullets = 120;
-  private readonly maxBullets = 120;
+  private maxBullets = 120;
   private missiles = 6;
-  private readonly maxMissiles = 6;
+  private maxMissiles = 6;
   private missileCooldown = 0;
   private readonly maxMissileCooldown = 1.0;
   private flares = 200;
@@ -308,6 +310,8 @@ export class PlaneWarsEngine {
 
   // Input flags
   private keys: Record<string, boolean> = {};
+  private joyTurn = 0;
+  private joyThrust = 0;
   private cockpitView = false;
   private wasLookingBack = false;
   private lockedTargetId: number | null = null;
@@ -579,6 +583,8 @@ export class PlaneWarsEngine {
 
   private handleBlur = (): void => {
     this.keys = {};
+    this.joyTurn = 0;
+    this.joyThrust = 0;
   };
 
   private handleResize = (): void => {
@@ -627,6 +633,11 @@ export class PlaneWarsEngine {
 
   public setPhase(phase: GamePhase): void {
     this.phase = phase;
+    if (phase !== 'playing') {
+      this.keys = {};
+      this.joyTurn = 0;
+      this.joyThrust = 0;
+    }
     this.emitHud();
   }
 
@@ -643,6 +654,13 @@ export class PlaneWarsEngine {
       this.tryFireMissile();
       this.emitHud();
     }
+  }
+
+  public setJoystick(nx: number, ny: number): void {
+    const cleanX = Number.isFinite(nx) ? THREE.MathUtils.clamp(nx, -1, 1) : 0;
+    const cleanY = Number.isFinite(ny) ? THREE.MathUtils.clamp(ny, -1, 1) : 0;
+    this.joyTurn = Math.abs(cleanX) < 0.08 ? 0 : -cleanX;
+    this.joyThrust = Math.abs(cleanY) < 0.08 ? 0 : -cleanY;
   }
 
   public setVirtualKey(code: string, pressed: boolean): void {
@@ -699,18 +717,32 @@ export class PlaneWarsEngine {
 
     this.mode = mode;
     this.aircraftClass = aircraftClass;
+    this.turbineSpeedMult = 1;
     if (aircraftClass === 'a10') {
-      this.playerHp = 1400;
-      this.bullets = 180;
-      this.missiles = 10;
+      this.maxPlayerHp = 1400;
+      this.maxBullets = 180;
+      this.maxMissiles = 10;
     } else if (aircraftClass === 'su57') {
-      this.playerHp = 750;
-      this.bullets = 100;
-      this.missiles = 8;
+      this.maxPlayerHp = 750;
+      this.maxBullets = 100;
+      this.maxMissiles = 8;
     } else {
-      this.playerHp = 900;
-      this.bullets = 120;
-      this.missiles = 6;
+      this.maxPlayerHp = 900;
+      this.maxBullets = 120;
+      this.maxMissiles = 6;
+    }
+    this.playerHp = this.maxPlayerHp;
+    this.bullets = this.maxBullets;
+    this.missiles = this.maxMissiles;
+
+    if (aircraftClass !== this.builtAircraftClass) {
+      this.playerRig.root.remove(this.muzzleLight);
+      this.scene.remove(this.playerRig.root);
+      const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+      this.playerRig = buildPlayerJet(maxAniso, this.isSoftwareGl, 'player', aircraftClass);
+      this.playerRig.root.add(this.muzzleLight);
+      this.scene.add(this.playerRig.root);
+      this.builtAircraftClass = aircraftClass;
     }
     this.victoryTriggered = false;
     this.score = 0;
@@ -798,7 +830,7 @@ export class PlaneWarsEngine {
       }
     }
 
-    this.startNewGame('multiplayer');
+    this.startNewGame('multiplayer', 'f35');
     this.connectMultiplayerSocket();
   }
 
@@ -1395,6 +1427,7 @@ export class PlaneWarsEngine {
       this.baseHp = Math.min(this.maxBaseHp, this.baseHp + 400);
       this.rearmNotice = 'Perk Applied: Nanite Base Repair (+400 Base HP)';
     } else if (perkId === 'afterburner_turbines') {
+      this.turbineSpeedMult = 1.18;
       this.rearmNotice = 'Perk Applied: Afterburner Turbines (Boosted Thrust)';
     }
     this.rearmNoticeTimer = 3.0;
@@ -1422,6 +1455,9 @@ export class PlaneWarsEngine {
     this.killFeed = null;
     this.leaderRadio = null;
     this.rearmNotice = null;
+    this.keys = {};
+    this.joyTurn = 0;
+    this.joyThrust = 0;
     this.emitHud();
   }
 
@@ -2065,7 +2101,7 @@ export class PlaneWarsEngine {
 
       if (this.mode === 'f16') {
         this.playerHp = this.maxPlayerHp;
-        this.rearmNotice = 'F-16 Destroyed · Jet Health Restored (900 HP)';
+        this.rearmNotice = `F-16 Destroyed · Jet Health Restored (${this.maxPlayerHp} HP)`;
         this.rearmNoticeTimer = 2.4;
         this.sound.playResupply();
       }
@@ -2110,8 +2146,9 @@ export class PlaneWarsEngine {
     const climbUp = Boolean(this.keys['KeyP']);
     const diveDown = Boolean(this.keys['KeyL']);
 
-    // Steering Left / Right (yaw + banking roll)
-    const turnInput = (left ? 1 : 0) - (right ? 1 : 0);
+    // Steering Left / Right (yaw + banking roll; computer keys unchanged, tablet stick analog)
+    const keyTurn = (left ? 1 : 0) - (right ? 1 : 0);
+    const turnInput = keyTurn !== 0 ? keyTurn : this.joyTurn;
     this.playerHeading += turnInput * 1.95 * dt;
     const targetBankRoll = turnInput * 0.68;
     this.playerBankRoll = THREE.MathUtils.damp(
@@ -2171,15 +2208,19 @@ export class PlaneWarsEngine {
     }
     this.playerRoll = this.playerBankRoll + barrelRollAngle;
 
-    // Forwards (ArrowUp) / Back (ArrowDown)
+    // Forwards (ArrowUp / Stick Up) / Back (ArrowDown / Stick Down)
+    const keyThrust = (up ? 1 : 0) - (down ? 1 : 0);
+    const thrustInput = keyThrust !== 0 ? keyThrust : this.joyThrust;
+    const isAfterburner = thrustInput > 0.25;
+    const isAirbrake = thrustInput < -0.25;
     let targetSpeed = 24; // Smooth combat cruise when idle
     let targetPitch = 0;
-    if (up && !down) {
-      targetSpeed = 92; // Full afterburner supersonic dash (Mach 1.17)
-      targetPitch = -0.05;
-    } else if (down && !up) {
-      targetSpeed = -30; // VTOL reverse airbrake thrust
-      targetPitch = 0.06;
+    if (thrustInput > 0.08) {
+      targetSpeed = 24 + (92 * this.turbineSpeedMult - 24) * thrustInput;
+      targetPitch = -0.05 * thrustInput;
+    } else if (thrustInput < -0.08) {
+      targetSpeed = 24 + (-30 - 24) * Math.abs(thrustInput);
+      targetPitch = 0.06 * Math.abs(thrustInput);
     }
     this.playerSpeed = THREE.MathUtils.damp(this.playerSpeed, targetSpeed, 5.2, dt);
     this.playerMach = Math.max(0, (Math.max(0, this.playerSpeed) * 8.4) / 661);
@@ -2196,7 +2237,7 @@ export class PlaneWarsEngine {
     // Vertical Up (KeyP) / Down (KeyL)
     const vertInput = (climbUp ? 1 : 0) - (diveDown ? 1 : 0);
     if (vertInput !== 0) {
-      this.playerAltitude += vertInput * 28 * dt;
+      this.playerAltitude += vertInput * 28 * this.turbineSpeedMult * dt;
       targetPitch += vertInput * 0.22;
     }
     const minGroundClearance = groundHeightAt(this.playerPos.x, this.playerPos.z) + 2.2;
@@ -2242,7 +2283,11 @@ export class PlaneWarsEngine {
     this.playerRig.root.quaternion.copy(_quat);
 
     // Afterburner intensity scales with forward thrust
-    const burnerScale = up ? 1.65 + Math.sin(this.elapsed * 45) * 0.16 : down ? 0.35 : 0.85;
+    const burnerScale = isAfterburner
+      ? 1.65 + Math.sin(this.elapsed * 45) * 0.16
+      : isAirbrake
+        ? 0.35
+        : 0.85;
     this.playerRig.afterburnerL.scale.set(1, burnerScale, 1);
     this.playerRig.afterburnerR.scale.set(1, burnerScale, 1);
 
@@ -2265,7 +2310,7 @@ export class PlaneWarsEngine {
         14,
         dt,
       );
-      const targetThrottleZ = up ? -2.37 : down ? -2.24 : -2.3;
+      const targetThrottleZ = isAfterburner ? -2.37 : isAirbrake ? -2.24 : -2.3;
       this.playerRig.cockpitThrottle.position.z = THREE.MathUtils.damp(
         this.playerRig.cockpitThrottle.position.z,
         targetThrottleZ,
@@ -2333,7 +2378,7 @@ export class PlaneWarsEngine {
     this.wingtipTrailTimer -= dt;
     if (
       this.wingtipTrailTimer <= 0 &&
-      (Math.abs(this.playerBankRoll) > 0.22 || this.barrelRollDir !== 0 || up)
+      (Math.abs(this.playerBankRoll) > 0.22 || this.barrelRollDir !== 0 || isAfterburner)
     ) {
       this.wingtipTrailTimer = this.barrelRollDir !== 0 ? 0.025 : 0.04;
       this.getPlayerQuaternion(_quat);
@@ -2348,7 +2393,7 @@ export class PlaneWarsEngine {
           this.spawnSmokeTrail(_v1, 0xf8fafc, 0.62);
         }
       }
-      if (Math.abs(this.playerBankRoll) > 0.35 || this.barrelRollDir !== 0 || up) {
+      if (Math.abs(this.playerBankRoll) > 0.35 || this.barrelRollDir !== 0 || isAfterburner) {
         for (const lx of [-0.98, 0.98]) {
           _v1.set(lx, 0.14, -0.45).applyQuaternion(_quat).add(this.playerPos);
           this.spawnSmokeTrail(_v1, 0xe2e8f0, 0.52);
@@ -2426,8 +2471,8 @@ export class PlaneWarsEngine {
         this.rearmCooldown = 4.0;
         this.rearmNotice =
           this.mode === 'f16'
-            ? 'Island Rings · Gun (120), Missiles (6) & Flares (200) Recharged'
-            : 'Island Rings · Health, Gun (120), Missiles (6) & Flares (200) Recharged';
+            ? `Island Rings · Gun (${this.maxBullets}), Missiles (${this.maxMissiles}) & Flares (${this.maxFlares}) Recharged`
+            : `Island Rings · Health, Gun (${this.maxBullets}), Missiles (${this.maxMissiles}) & Flares (${this.maxFlares}) Recharged`;
         this.rearmNoticeTimer = 2.5;
         this.sound.playResupply();
       }
@@ -2502,7 +2547,9 @@ export class PlaneWarsEngine {
       _camTarget.copy(this.camera.position).addScaledVector(_v2, 130);
       this.camera.lookAt(_camTarget);
 
-      const cockpitFov = this.keys['ArrowUp'] ? 74 : this.keys['ArrowDown'] ? 64 : 68;
+      const cockpitBoost = this.keys['ArrowUp'] || this.joyThrust > 0.25;
+      const cockpitBrake = this.keys['ArrowDown'] || this.joyThrust < -0.25;
+      const cockpitFov = cockpitBoost ? 74 : cockpitBrake ? 64 : 68;
       if (Math.abs(this.camera.fov - cockpitFov) > 0.05) {
         this.camera.fov = THREE.MathUtils.damp(this.camera.fov, cockpitFov, 6, dt);
         projDirty = true;
@@ -2551,7 +2598,9 @@ export class PlaneWarsEngine {
     this.camera.lookAt(_camTarget);
 
     // Dynamic speed FOV punch
-    const targetFov = this.keys['ArrowUp'] ? 70 : this.keys['ArrowDown'] ? 58 : 62;
+    const chaseBoost = this.keys['ArrowUp'] || this.joyThrust > 0.25;
+    const chaseBrake = this.keys['ArrowDown'] || this.joyThrust < -0.25;
+    const targetFov = chaseBoost ? 70 : chaseBrake ? 58 : 62;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5, dt);
       projDirty = true;
@@ -3906,7 +3955,7 @@ export class PlaneWarsEngine {
     this.sound.updateEngineSound(
       this.phase === 'playing' && (this.mode !== 'multiplayer' || this.mpAlive),
       Math.abs(this.playerSpeed) / 84,
-      Boolean(this.keys['ArrowUp']),
+      Boolean(this.keys['ArrowUp'] || this.joyThrust > 0.25),
     );
 
     if (this.phase === 'playing' || (this.phase === 'paused' && this.mode === 'multiplayer')) {
@@ -3978,7 +4027,7 @@ export class PlaneWarsEngine {
               roll: this.playerRoll,
               speed: this.playerSpeed,
               mach: this.playerMach,
-              afterburner: Boolean(this.keys['ArrowUp']),
+              afterburner: Boolean(this.keys['ArrowUp'] || this.joyThrust > 0.25),
               barrelRollDir: this.barrelRollDir,
             });
           }

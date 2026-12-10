@@ -4,6 +4,8 @@ export type GamePhase = 'menu' | 'playing' | 'paused' | 'perk_select' | 'victory
 
 export type GameMode = 'normal' | 'f16' | 'multiplayer';
 
+export type ControlMode = 'computer' | 'tablet';
+
 export type AircraftClass = 'f35' | 'a10' | 'su57';
 
 export type EnemyKind = 'scout' | 'bomber' | 'stealth' | 'f16' | 'player' | 'tank' | 'aa_gun' | 'carrier';

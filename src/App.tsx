@@ -1,12 +1,32 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { TacticalHud } from './components/TacticalHud';
 import { PlaneWarsEngine } from './game/PlaneWarsEngine';
-import { AircraftClass, GameMode, HudState } from './game/types';
+import { AircraftClass, ControlMode, GameMode, HudState } from './game/types';
 import { PokiSdkHelper } from './game/pokiSdk';
+
+const CONTROL_MODE_KEY = 'plane_wars_control_mode_v1';
+
+function detectInitialControlMode(): ControlMode {
+  if (typeof window === 'undefined') return 'computer';
+  try {
+    const saved = window.localStorage.getItem(CONTROL_MODE_KEY);
+    if (saved === 'computer' || saved === 'tablet') return saved;
+    if (
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      navigator.maxTouchPoints > 0
+    ) {
+      return 'tablet';
+    }
+  } catch {
+    // Ignore detection errors
+  }
+  return 'computer';
+}
 
 const INITIAL_HUD: HudState = {
   phase: 'menu',
   mode: 'normal',
+  aircraftClass: 'f35',
   score: 0,
   highScore: 0,
   wave: 1,
@@ -57,6 +77,7 @@ export default function App() {
   const engineRef = useRef<PlaneWarsEngine | null>(null);
   const [hud, setHud] = useState<HudState>(INITIAL_HUD);
   const [muted, setMuted] = useState(false);
+  const [controlMode, setControlMode] = useState<ControlMode>(detectInitialControlMode);
 
   useEffect(() => {
     PokiSdkHelper.init();
@@ -78,37 +99,85 @@ export default function App() {
   useEffect(() => {
     if (prevPhaseRef.current !== 'gameover' && hud.phase === 'gameover') {
       PokiSdkHelper.commercialBreak(() => {
-        console.log("Poki commercial break completed.");
+        console.log('Poki commercial break completed.');
       });
     }
     prevPhaseRef.current = hud.phase;
   }, [hud.phase]);
 
-  const handleStartGame = (mode: GameMode, aircraftClass: AircraftClass = 'f35') => {
-    engineRef.current?.startNewGame(mode, aircraftClass);
-  };
+  const handleControlModeChange = useCallback((nextMode: ControlMode) => {
+    setControlMode(nextMode);
+    if (nextMode === 'computer') {
+      engineRef.current?.setJoystick(0, 0);
+    }
+    try {
+      window.localStorage.setItem(CONTROL_MODE_KEY, nextMode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
-  const handleStartMultiplayer = (roomId: string, callsign: string) => {
+  const handleStartGame = useCallback(
+    (mode: GameMode, aircraftClass: AircraftClass = 'f35') => {
+      engineRef.current?.startNewGame(mode, aircraftClass);
+    },
+    [],
+  );
+
+  const handleStartMultiplayer = useCallback((roomId: string, callsign: string) => {
     engineRef.current?.startMultiplayer(roomId, callsign);
-  };
+  }, []);
 
-  const handleTogglePause = () => {
+  const handleContinueEndless = useCallback(() => {
+    engineRef.current?.continueEndless();
+  }, []);
+
+  const handleReturnMenu = useCallback(() => {
+    engineRef.current?.returnToMenu();
+  }, []);
+
+  const handleTogglePause = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
-    if (hud.phase === 'playing') engine.setPhase('paused');
-    else if (hud.phase === 'paused') engine.setPhase('playing');
-  };
+    setHud((curr) => {
+      if (curr.phase === 'playing') engine.setPhase('paused');
+      else if (curr.phase === 'paused') engine.setPhase('playing');
+      return curr;
+    });
+  }, []);
 
-  const handleToggleMute = () => {
+  const handleToggleMute = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
-    const next = !muted;
-    setMuted(next);
-    engine.setMuted(next);
-  };
+    setMuted((prev) => {
+      const next = !prev;
+      engine.setMuted(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleCockpit = useCallback(() => {
+    engineRef.current?.toggleCockpitView();
+  }, []);
+
+  const handleTriggerMissile = useCallback(() => {
+    engineRef.current?.triggerMissile();
+  }, []);
+
+  const handleVirtualKey = useCallback((code: string, pressed: boolean) => {
+    engineRef.current?.setVirtualKey(code, pressed);
+  }, []);
+
+  const handleJoystick = useCallback((nx: number, ny: number) => {
+    engineRef.current?.setJoystick(nx, ny);
+  }, []);
+
+  const handleSelectPerk = useCallback((perkId: string) => {
+    engineRef.current?.selectPerk(perkId);
+  }, []);
 
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-slate-950">
+    <main className="relative h-screen w-screen overflow-hidden bg-slate-950 select-none">
       {/* Dedicated WebGL Canvas Container */}
       <div
         ref={mountRef}
@@ -120,18 +189,19 @@ export default function App() {
       <TacticalHud
         hud={hud}
         muted={muted}
+        controlMode={controlMode}
+        onChangeControlMode={handleControlModeChange}
         onToggleMute={handleToggleMute}
         onStartGame={handleStartGame}
         onStartMultiplayer={handleStartMultiplayer}
-        onContinueEndless={() => engineRef.current?.continueEndless()}
-        onReturnMenu={() => engineRef.current?.returnToMenu()}
+        onContinueEndless={handleContinueEndless}
+        onReturnMenu={handleReturnMenu}
         onTogglePause={handleTogglePause}
-        onToggleCockpit={() => engineRef.current?.toggleCockpitView()}
-        onTriggerMissile={() => engineRef.current?.triggerMissile()}
-        onVirtualKey={(code, pressed) =>
-          engineRef.current?.setVirtualKey(code, pressed)
-        }
-        onSelectPerk={(perkId) => engineRef.current?.selectPerk(perkId)}
+        onToggleCockpit={handleToggleCockpit}
+        onTriggerMissile={handleTriggerMissile}
+        onVirtualKey={handleVirtualKey}
+        onJoystick={handleJoystick}
+        onSelectPerk={handleSelectPerk}
       />
     </main>
   );

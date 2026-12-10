@@ -297,17 +297,19 @@ export function createF35SkinTexture(
   ramTapeHex: string,
   stencilHex: string,
   maxAniso: number,
+  panelHex = '#3f464e',
+  stripeHex?: string,
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
   canvas.height = 1024;
   const ctx = canvas.getContext('2d')!;
 
-  // Have Glass V dark gunship gray base
+  // Base stealth/squadron airframe coat
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, 1024, 1024);
 
-  // Micro-flake Have Glass metallic-matte airflow mottling
+  // Micro-flake metallic-matte airflow mottling
   for (let i = 0; i < 9000; i++) {
     ctx.fillStyle =
       i % 2 === 0 ? 'rgba(255,255,255,0.022)' : 'rgba(10,14,20,0.032)';
@@ -319,14 +321,20 @@ export function createF35SkinTexture(
     );
   }
 
-  // Subtle composite panel tonal variation
-  ctx.fillStyle = '#3f464e';
-  ctx.globalAlpha = 0.25;
+  // Composite panel tonal variation
+  ctx.fillStyle = panelHex;
+  ctx.globalAlpha = 0.28;
   ctx.fillRect(0, 96, 1024, 160);
   ctx.fillRect(0, 560, 1024, 180);
   ctx.globalAlpha = 1;
 
-  // Lighter Compass Ghost Gray sawtooth/zig-zag RAM tape seams (authentic F-35 signature)
+  if (stripeHex) {
+    ctx.fillStyle = stripeHex;
+    ctx.fillRect(0, 444, 1024, 28);
+    ctx.fillRect(0, 744, 1024, 18);
+  }
+
+  // Sawtooth/zig-zag RAM tape seams & access panel borders
   const drawSawtoothSeamY = (y: number, teeth = 24, amp = 14) => {
     ctx.strokeStyle = ramTapeHex;
     ctx.lineWidth = 9;

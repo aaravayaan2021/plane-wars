@@ -4,6 +4,7 @@ import {
   mergeVertices,
 } from 'three/addons/utils/BufferGeometryUtils.js';
 import { AircraftClass, EnemyKind } from './types';
+import { MultiplayerLivery } from './multiplayerTypes';
 import {
   createAircraftNormalMap,
   createAircraftSkinTexture,
@@ -261,26 +262,122 @@ function makeF35StabilatorGeometry(): THREE.BufferGeometry {
   return withTangents(geo);
 }
 
+interface JetPalette {
+  baseHex: string;
+  ramHex: string;
+  panelHex: string;
+  stripeHex: string;
+  tailFlashHex: number;
+  canopyHex: number;
+  radomeHex: number;
+}
+
+const JET_LIVERY_PALETTES: Record<MultiplayerLivery, JetPalette> = {
+  player: {
+    baseHex: '#495058',
+    ramHex: '#717983',
+    panelHex: '#3f464e',
+    stripeHex: '#38bdf8',
+    tailFlashHex: 0x38bdf8,
+    canopyHex: 0xa6833c,
+    radomeHex: 0x3b4148,
+  },
+  ally1: {
+    baseHex: '#284a6e',
+    ramHex: '#7fb3e6',
+    panelHex: '#1f3954',
+    stripeHex: '#38bdf8',
+    tailFlashHex: 0x38bdf8,
+    canopyHex: 0x5ea8dc,
+    radomeHex: 0x243b55,
+  },
+  ally2: {
+    baseHex: '#234f44',
+    ramHex: '#63ad99',
+    panelHex: '#1a3b33',
+    stripeHex: '#fbbf24',
+    tailFlashHex: 0x34d399,
+    canopyHex: 0x4db89c,
+    radomeHex: 0x1e3832,
+  },
+  crimson: {
+    baseHex: '#701a1a',
+    ramHex: '#d97757',
+    panelHex: '#4a1212',
+    stripeHex: '#f87171',
+    tailFlashHex: 0xef4444,
+    canopyHex: 0xd97706,
+    radomeHex: 0x2b1215,
+  },
+  gold: {
+    baseHex: '#1e222b',
+    ramHex: '#d4af37',
+    panelHex: '#14171f',
+    stripeHex: '#fbbf24',
+    tailFlashHex: 0xfacc15,
+    canopyHex: 0xeab308,
+    radomeHex: 0x262933,
+  },
+  arctic: {
+    baseHex: '#cbd5e1',
+    ramHex: '#64748b',
+    panelHex: '#94a3b8',
+    stripeHex: '#0284c7',
+    tailFlashHex: 0x0ea5e9,
+    canopyHex: 0x38bdf8,
+    radomeHex: 0x475569,
+  },
+  obsidian: {
+    baseHex: '#12161f',
+    ramHex: '#374151',
+    panelHex: '#090c12',
+    stripeHex: '#dc2626',
+    tailFlashHex: 0xef4444,
+    canopyHex: 0xb91c1c,
+    radomeHex: 0x0b0e14,
+  },
+};
+
 export function buildPlayerJet(
   maxAniso: number,
   isSoftwareGl: boolean,
-  livery: 'player' | 'ally1' | 'ally2' = 'player',
+  livery: MultiplayerLivery = 'player',
   aircraftClass: AircraftClass = 'f35',
 ): PlayerJetRig {
   const root = new THREE.Group();
 
-  let mainColor = '#495058';
-  let edgeColor = '#717983';
-  if (aircraftClass === 'a10') {
-    mainColor = '#3d4438'; // Olive Drab Camo
-    edgeColor = '#5c6352';
-  } else if (aircraftClass === 'su57') {
-    mainColor = '#425263'; // Blue-Gray Digital Stealth
-    edgeColor = '#62758a';
-  }
+  const basePalette = JET_LIVERY_PALETTES[livery] ?? JET_LIVERY_PALETTES.player;
+  const palette: JetPalette =
+    livery === 'player' && aircraftClass === 'a10'
+      ? {
+          baseHex: '#3f4a37',
+          ramHex: '#6b755d',
+          panelHex: '#2e3728',
+          stripeHex: '#eab308',
+          tailFlashHex: 0xeab308,
+          canopyHex: 0x6794b8,
+          radomeHex: 0x2b3228,
+        }
+      : livery === 'player' && aircraftClass === 'su57'
+        ? {
+            baseHex: '#3b4e63',
+            ramHex: '#7d9ab8',
+            panelHex: '#28384a',
+            stripeHex: '#e2e8f0',
+            tailFlashHex: 0x38bdf8,
+            canopyHex: 0x94a3b8,
+            radomeHex: 0xe2e8f0,
+          }
+        : basePalette;
 
-  // Official Aircraft Color Palette
-  const hullTex = createF35SkinTexture(mainColor, edgeColor, '#2e343b', maxAniso);
+  const hullTex = createF35SkinTexture(
+    palette.baseHex,
+    palette.ramHex,
+    '#2e343b',
+    maxAniso,
+    palette.panelHex,
+    palette.stripeHex,
+  );
   const hullNormal = createF35NormalMap(maxAniso);
   const hullMat = new THREE.MeshPhysicalMaterial({
     map: hullTex,
@@ -292,12 +389,12 @@ export function buildPlayerJet(
     clearcoatRoughness: 0.36,
   });
   const ramEdgeMat = new THREE.MeshStandardMaterial({
-    color: 0x717983, // Compass Ghost Gray RAM leading/trailing edge tape
+    color: new THREE.Color(palette.ramHex).getHex(),
     roughness: 0.46,
     metalness: 0.34,
   });
   const radomeMat = new THREE.MeshStandardMaterial({
-    color: 0x3b4148, // Dark Charcoal Stealth Radome RAM
+    color: palette.radomeHex,
     roughness: 0.54,
     metalness: 0.28,
   });
@@ -323,24 +420,14 @@ export function buildPlayerJet(
     metalness: 0.92,
     anisotropy: 0.78,
   });
-  const tailFlashMat =
-    livery === 'ally1'
-      ? new THREE.MeshStandardMaterial({
-          color: 0x396d8a,
-          roughness: 0.42,
-          metalness: 0.42,
-        })
-      : livery === 'ally2'
-        ? new THREE.MeshStandardMaterial({
-            color: 0x357567,
-            roughness: 0.42,
-            metalness: 0.42,
-          })
-        : ramEdgeMat;
+  const tailFlashMat = new THREE.MeshStandardMaterial({
+    color: palette.tailFlashHex,
+    roughness: 0.36,
+    metalness: 0.42,
+  });
 
-  // Authentic F-35A Gold-Bronze Indium-Tin-Oxide (ITO) Stealth Canopy
   const canopyMat = new THREE.MeshPhysicalMaterial({
-    color: 0xa6833c,
+    color: palette.canopyHex,
     roughness: 0.055,
     metalness: 0.24,
     clearcoat: 1.0,
@@ -895,53 +982,122 @@ export function buildPlayerJet(
     cockpitInterior.add(cockpitThrottle);
   }
 
-  // 6. Signature F-35 Trapezoidal Cropped-Delta Main Wings with Compass Ghost Gray RAM Edges
-  const wingGeoR = makeF35WingGeometry();
+  // 6. Signature Main Wings (F-35 trapezoidal, A-10 straight wide-span, Su-57 wide swept delta)
+  const wingGeoR =
+    aircraftClass === 'a10'
+      ? withTangents(makeWingGeometry(4.95, 2.55, 1.55, 0.25, 0.16))
+      : aircraftClass === 'su57'
+        ? withTangents(makeWingGeometry(4.35, 3.8, 1.05, 2.35, 0.12))
+        : makeF35WingGeometry();
   const wingR = new THREE.Mesh(wingGeoR, hullMat);
-  wingR.position.set(1.04, -0.01, -0.75);
+  wingR.position.set(1.04, aircraftClass === 'a10' ? -0.14 : -0.01, -0.75);
   wingR.castShadow = true;
   wingR.receiveShadow = true;
   root.add(wingR);
 
   const wingL = new THREE.Mesh(wingGeoR, hullMat);
   wingL.scale.x = -1;
-  wingL.position.set(-1.04, -0.01, -0.75);
+  wingL.position.set(-1.04, aircraftClass === 'a10' ? -0.14 : -0.01, -0.75);
   wingL.castShadow = true;
   wingL.receiveShadow = true;
   root.add(wingL);
 
-  // Leading-edge Compass Ghost Gray RAM Tape Strips & Wingtip Fairings (NO wingtip missile rails!)
+  // Leading-edge RAM Tape Strips, Livery Squadron Wing Stripes & Wingtip Fairings
   for (const side of [-1, 1]) {
-    const leStrip = new THREE.Mesh(
-      new THREE.BoxGeometry(0.11, 0.085, 4.24),
-      ramEdgeMat,
-    );
-    leStrip.position.set(side * 2.91, -0.01, 0.31);
-    leStrip.rotation.y = side * 1.064;
-    root.add(leStrip);
+    if (aircraftClass === 'a10') {
+      const tipPod = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 0.26, 1.65),
+        tailFlashMat,
+      );
+      tipPod.position.set(side * 6.02, -0.14, 0.3);
+      root.add(tipPod);
+    } else {
+      const leStrip = new THREE.Mesh(
+        new THREE.BoxGeometry(0.11, 0.085, aircraftClass === 'su57' ? 4.85 : 4.24),
+        ramEdgeMat,
+      );
+      leStrip.position.set(
+        side * (aircraftClass === 'su57' ? 3.2 : 2.91),
+        -0.01,
+        aircraftClass === 'su57' ? 0.42 : 0.31,
+      );
+      leStrip.rotation.y = side * (aircraftClass === 'su57' ? 0.98 : 1.064);
+      root.add(leStrip);
 
-    const tipCap = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 0.09, 1.02),
-      ramEdgeMat,
+      const tipCap = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 0.09, 1.02),
+        ramEdgeMat,
+      );
+      tipCap.position.set(
+        side * (aircraftClass === 'su57' ? 5.38 : 4.78),
+        -0.01,
+        aircraftClass === 'su57' ? 2.12 : 1.81,
+      );
+      root.add(tipCap);
+    }
+
+    // Distinct colored squadron wing band so every player/wingman stands out visually
+    const wingBand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.14, aircraftClass === 'a10' ? 1.85 : 1.65),
+      tailFlashMat,
     );
-    tipCap.position.set(side * 4.78, -0.01, 1.81);
-    root.add(tipCap);
+    wingBand.position.set(side * 3.15, aircraftClass === 'a10' ? -0.13 : 0.01, 1.02);
+    root.add(wingBand);
   }
 
-  // 7. Twin All-Moving Cropped Swept Horizontal Stabilators + Twin Tailboom Fairings
-  const stabGeo = makeF35StabilatorGeometry();
+  // Class-Specific Airframe Features (A-10 High Nacelles / Su-57 Blended LERX)
+  if (aircraftClass === 'a10') {
+    for (const side of [-1, 1]) {
+      const pod = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.44, 0.42, 3.3, 14),
+        hullMat,
+      );
+      pod.rotation.x = Math.PI / 2;
+      pod.position.set(side * 1.18, 0.72, 1.65);
+      pod.castShadow = true;
+      root.add(pod);
+
+      const podFace = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.36, 0.36, 0.2, 14),
+        intakeInnerMat,
+      );
+      podFace.rotation.x = Math.PI / 2;
+      podFace.position.set(side * 1.18, 0.72, -0.02);
+      root.add(podFace);
+
+      const podRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.42, 0.04, 8, 16),
+        tailFlashMat,
+      );
+      podRing.position.set(side * 1.18, 0.72, -0.02);
+      root.add(podRing);
+    }
+  } else if (aircraftClass === 'su57') {
+    const lerxGeo = withTangents(makeWingGeometry(1.05, 3.1, 0.45, 2.0, 0.09));
+    for (const side of [-1, 1]) {
+      const lerx = new THREE.Mesh(lerxGeo, hullMat);
+      if (side === -1) lerx.scale.x = -1;
+      lerx.position.set(side * 0.45, 0.06, -3.45);
+      root.add(lerx);
+    }
+  }
+
+  // 7. Twin Horizontal Stabilators + Twin Tailboom Fairings
+  const stabGeo =
+    aircraftClass === 'a10'
+      ? withTangents(makeWingGeometry(2.55, 1.35, 1.15, 0.05, 0.1))
+      : makeF35StabilatorGeometry();
   const stabR = new THREE.Mesh(stabGeo, hullMat);
-  stabR.position.set(0.76, -0.02, 2.75);
+  stabR.position.set(0.76, aircraftClass === 'a10' ? 0.18 : -0.02, 2.75);
   stabR.castShadow = true;
   root.add(stabR);
 
   const stabL = new THREE.Mesh(stabGeo, hullMat);
   stabL.scale.x = -1;
-  stabL.position.set(-0.76, -0.02, 2.75);
+  stabL.position.set(-0.76, aircraftClass === 'a10' ? 0.18 : -0.02, 2.75);
   stabL.castShadow = true;
   root.add(stabL);
 
-  // Twin Sculpted Tailbooms / Pennib Fairings flanking the F135 Nozzle
   for (const side of [-1, 1]) {
     const boom = new THREE.Mesh(
       new THREE.CylinderGeometry(0.12, 0.25, 2.25, 10),
@@ -962,32 +1118,47 @@ export function buildPlayerJet(
     root.add(boomTip);
   }
 
-  // 8. Signature F-35 Twin Outward-Canted Swept Vertical Stabilizers (~16 deg cant)
-  const finGeo = withTangents(makeTailFinGeometry(2.05, 1.98, 0.68, 1.18, 0.085));
+  // 8. Twin Vertical Stabilizers (A-10 wide upright H-tail fins / Su-57 wide canted fins / F-35 canted tails)
+  const finGeo = withTangents(
+    aircraftClass === 'a10'
+      ? makeTailFinGeometry(1.95, 1.45, 0.85, 0.25, 0.09)
+      : makeTailFinGeometry(2.05, 1.98, 0.68, 1.18, 0.085),
+  );
   for (const side of [-1, 1]) {
     const finGroup = new THREE.Group();
-    finGroup.position.set(side * 0.64, 0.14, 2.15);
-    finGroup.rotation.z = -side * 0.28; // Outward canted stealth tails
+    if (aircraftClass === 'a10') {
+      finGroup.position.set(side * 2.95, 0.22, 2.85);
+      finGroup.rotation.z = 0;
+    } else if (aircraftClass === 'su57') {
+      finGroup.position.set(side * 0.96, 0.14, 2.15);
+      finGroup.rotation.z = -side * 0.36;
+    } else {
+      finGroup.position.set(side * 0.64, 0.14, 2.15);
+      finGroup.rotation.z = -side * 0.28;
+    }
 
     const vFin = new THREE.Mesh(finGeo, hullMat);
     vFin.position.set(-0.042, 0, 0);
     vFin.castShadow = true;
     finGroup.add(vFin);
 
-    // Compass Ghost Gray RAM top/leading edge trim + Squadron Flash
     const finTopTrim = new THREE.Mesh(
-      new THREE.BoxGeometry(0.095, 0.13, 0.72),
+      new THREE.BoxGeometry(0.105, 0.2, 0.78),
       tailFlashMat,
     );
-    finTopTrim.position.set(0, 2.02, 1.52);
+    finTopTrim.position.set(
+      0,
+      aircraftClass === 'a10' ? 1.92 : 2.02,
+      aircraftClass === 'a10' ? 0.68 : 1.52,
+    );
     finGroup.add(finTopTrim);
 
     const finLeTrim = new THREE.Mesh(
-      new THREE.BoxGeometry(0.092, 2.32, 0.09),
+      new THREE.BoxGeometry(0.092, 2.1, 0.09),
       ramEdgeMat,
     );
-    finLeTrim.position.set(0, 1.02, 0.6);
-    finLeTrim.rotation.x = 0.52;
+    finLeTrim.position.set(0, 1.0, aircraftClass === 'a10' ? 0.14 : 0.6);
+    finLeTrim.rotation.x = aircraftClass === 'a10' ? 0.14 : 0.52;
     finGroup.add(finLeTrim);
 
     root.add(finGroup);
@@ -1296,18 +1467,24 @@ export function buildEnemyAircraft(
   const enemyNorm = createAircraftNormalMap(maxAniso);
 
   if (kind === 'f16') {
-    const f16Skin = createAircraftSkinTexture('#4a5568', '#2d3748', '#ea580c', maxAniso);
+    // High-contrast Ghost Silver & Viper Orange F-16C Aggressor Livery
+    const f16Skin = createAircraftSkinTexture('#94a3b8', '#64748b', '#f97316', maxAniso);
     const bodyMat = new THREE.MeshStandardMaterial({
       map: f16Skin,
       normalMap: enemyNorm,
       normalScale: new THREE.Vector2(0.45, 0.45),
-      roughness: 0.4,
-      metalness: 0.62,
+      roughness: 0.36,
+      metalness: 0.56,
     });
     const darkMat = new THREE.MeshStandardMaterial({
       color: 0x1e2530,
       roughness: 0.44,
       metalness: 0.78,
+    });
+    const viperOrangeMat = new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      roughness: 0.36,
+      metalness: 0.28,
     });
     const intakeVoidMat = new THREE.MeshBasicMaterial({ color: 0x05070a });
     const canopyMat = new THREE.MeshPhysicalMaterial({
@@ -1322,7 +1499,6 @@ export function buildEnemyAircraft(
       opacity: 0.88,
     });
 
-    // Sleek blended F-16 fuselage
     const fuse = new THREE.Mesh(
       new THREE.CylinderGeometry(0.42, 0.56, 7.6, 16),
       bodyMat,
@@ -1332,7 +1508,6 @@ export function buildEnemyAircraft(
     fuse.castShadow = true;
     root.add(fuse);
 
-    // Pointed F-16 radome nose cone
     const nose = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.55, 16), darkMat);
     nose.rotation.x = -Math.PI / 2;
     nose.scale.set(1.1, 1.0, 0.72);
@@ -1340,7 +1515,15 @@ export function buildEnemyAircraft(
     nose.castShadow = true;
     root.add(nose);
 
-    // Pitot probe at radome tip
+    const noseBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.43, 0.44, 0.26, 16),
+      viperOrangeMat,
+    );
+    noseBand.rotation.x = Math.PI / 2;
+    noseBand.scale.set(1.12, 1.0, 0.72);
+    noseBand.position.set(0, -0.02, -3.72);
+    root.add(noseBand);
+
     const pitot = new THREE.Mesh(
       new THREE.CylinderGeometry(0.015, 0.025, 0.65, 6),
       darkMat,
@@ -1349,7 +1532,6 @@ export function buildEnemyAircraft(
     pitot.position.set(0, -0.02, -6.58);
     root.add(pitot);
 
-    // Iconic single ventral chin-mounted air intake
     const chinIntake = new THREE.Mesh(
       new THREE.BoxGeometry(0.74, 0.42, 3.6),
       bodyMat,
@@ -1360,7 +1542,7 @@ export function buildEnemyAircraft(
 
     const intakeLip = new THREE.Mesh(
       new THREE.BoxGeometry(0.78, 0.44, 0.24),
-      darkMat,
+      viperOrangeMat,
     );
     intakeLip.position.set(0, -0.44, -2.62);
     intakeLip.rotation.x = 0.22;
@@ -1373,7 +1555,6 @@ export function buildEnemyAircraft(
     intakeThroat.position.set(0, -0.44, -2.56);
     root.add(intakeThroat);
 
-    // Pilot + frameless F-16 bubble canopy
     const pilotHelmet = new THREE.Mesh(
       new THREE.SphereGeometry(0.14, 10, 8),
       darkMat,
@@ -1389,7 +1570,6 @@ export function buildEnemyAircraft(
     canopy.position.set(0, 0.44, -2.2);
     root.add(canopy);
 
-    // Dorsal spine fairing behind canopy
     const spine = new THREE.Mesh(
       new THREE.CylinderGeometry(0.16, 0.28, 3.6, 10),
       bodyMat,
@@ -1398,7 +1578,6 @@ export function buildEnemyAircraft(
     spine.position.set(0, 0.34, 0.9);
     root.add(spine);
 
-    // Blended LERX strakes + cropped delta main wings
     const lerxGeo = makeWingGeometry(0.72, 2.5, 0.35, 1.55, 0.08);
     const wingGeo = makeWingGeometry(3.65, 2.6, 0.82, 1.5, 0.11);
     const hStabGeo = makeWingGeometry(2.15, 1.45, 0.52, 0.85, 0.08);
@@ -1415,7 +1594,13 @@ export function buildEnemyAircraft(
       wing.castShadow = true;
       root.add(wing);
 
-      // Wingtip AIM-9 Sidewinder launch rail & missile
+      const wingStripe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 0.14, 1.55),
+        viperOrangeMat,
+      );
+      wingStripe.position.set(side * 2.55, 0.02, 0.72);
+      root.add(wingStripe);
+
       const rail = new THREE.Mesh(
         new THREE.BoxGeometry(0.08, 0.12, 1.45),
         darkMat,
@@ -1427,14 +1612,12 @@ export function buildEnemyAircraft(
       tipMissile.position.set(side * 4.24, 0.0, 1.15);
       root.add(tipMissile);
 
-      // All-moving horizontal stabilators (slight negative anhedral)
       const hStab = new THREE.Mesh(hStabGeo, bodyMat);
       if (side === -1) hStab.scale.x = -1;
       hStab.position.set(side * 0.42, -0.02, 2.35);
       hStab.rotation.z = -side * 0.08;
       root.add(hStab);
 
-      // Twin ventral strake fins beneath aft fuselage
       const vStrake = new THREE.Mesh(
         new THREE.BoxGeometry(0.06, 0.46, 1.35),
         darkMat,
@@ -1444,7 +1627,6 @@ export function buildEnemyAircraft(
       root.add(vStrake);
     }
 
-    // Iconic tall single swept vertical tail fin
     const vFin = new THREE.Mesh(
       makeTailFinGeometry(2.05, 1.85, 0.62, 1.05, 0.1),
       bodyMat,
@@ -1454,17 +1636,12 @@ export function buildEnemyAircraft(
     root.add(vFin);
 
     const rudderCap = new THREE.Mesh(
-      new THREE.BoxGeometry(0.11, 0.24, 0.7),
-      new THREE.MeshStandardMaterial({
-        color: 0xea580c,
-        roughness: 0.4,
-        metalness: 0.3,
-      }),
+      new THREE.BoxGeometry(0.11, 0.28, 0.72),
+      viperOrangeMat,
     );
     rudderCap.position.set(0, 2.25, 3.3);
     root.add(rudderCap);
 
-    // Single F100/F110 segmented nozzle & afterburner flame
     const nozzle = new THREE.Mesh(
       new THREE.CylinderGeometry(0.38, 0.32, 0.85, 16),
       darkMat,
@@ -1491,70 +1668,99 @@ export function buildEnemyAircraft(
   }
 
   if (kind === 'scout') {
-    const skin = createAircraftSkinTexture('#8e1d1d', '#6e1919', '#ea580c', maxAniso);
+    // Crimson Forward-Swept Canard Interceptor
+    const skin = createAircraftSkinTexture('#991b1b', '#520d0d', '#fb923c', maxAniso);
     const bodyMat = new THREE.MeshStandardMaterial({
       map: skin,
       normalMap: enemyNorm,
       normalScale: new THREE.Vector2(0.45, 0.45),
-      roughness: 0.42,
-      metalness: 0.65,
+      roughness: 0.4,
+      metalness: 0.62,
     });
     const trimMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.5,
-      metalness: 0.8,
+      color: 0x181c24,
+      roughness: 0.48,
+      metalness: 0.78,
+    });
+    const blazeMat = new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      roughness: 0.35,
+      metalness: 0.35,
     });
     const glassMat = new THREE.MeshPhysicalMaterial({
-      color: 0xfbbf24,
-      roughness: 0.12,
+      color: 0xfef08a,
+      emissive: 0x9a3412,
+      emissiveIntensity: 0.35,
+      roughness: 0.1,
       metalness: 0.2,
       clearcoat: 1.0,
     });
 
     const fuse = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.45, 0.62, 6.2, 14),
+      new THREE.CylinderGeometry(0.42, 0.58, 6.4, 14),
       bodyMat,
     );
     fuse.rotation.x = Math.PI / 2;
     fuse.castShadow = true;
     root.add(fuse);
 
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.45, 2.1, 14), trimMat);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.2, 14), trimMat);
     nose.rotation.x = -Math.PI / 2;
-    nose.position.z = -4.15;
+    nose.position.z = -4.25;
     nose.castShadow = true;
     root.add(nose);
 
     const canopy = new THREE.Mesh(
-      new THREE.SphereGeometry(0.42, 12, 10),
+      new THREE.SphereGeometry(0.4, 12, 10),
       glassMat,
     );
-    canopy.scale.set(0.85, 0.7, 2.2);
+    canopy.scale.set(0.84, 0.68, 2.2);
     canopy.position.set(0, 0.42, -1.4);
     root.add(canopy);
 
-    const wingGeo = makeWingGeometry(3.4, 2.1, 0.75, -0.7, 0.12);
+    // Distinct Forward Nose Canards
+    const canardGeo = makeWingGeometry(1.35, 0.85, 0.32, 0.42, 0.08);
+    const canardR = new THREE.Mesh(canardGeo, blazeMat);
+    canardR.position.set(0.32, 0.06, -2.55);
+    root.add(canardR);
+    const canardL = new THREE.Mesh(canardGeo, blazeMat);
+    canardL.scale.x = -1;
+    canardL.position.set(-0.32, 0.06, -2.55);
+    root.add(canardL);
+
+    // Forward-swept main wings
+    const wingGeo = makeWingGeometry(3.65, 2.15, 0.72, -1.15, 0.12);
     const wingR = new THREE.Mesh(wingGeo, bodyMat);
-    wingR.position.set(0.45, 0, -0.2);
+    wingR.position.set(0.45, 0, 0.25);
     wingR.castShadow = true;
     root.add(wingR);
 
     const wingL = new THREE.Mesh(wingGeo, bodyMat);
     wingL.scale.x = -1;
-    wingL.position.set(-0.45, 0, -0.2);
+    wingL.position.set(-0.45, 0, 0.25);
     wingL.castShadow = true;
     root.add(wingL);
 
-    const fin = new THREE.Mesh(
-      makeTailFinGeometry(1.5, 1.35, 0.45, 0.7, 0.1),
-      bodyMat,
-    );
-    fin.position.set(0, 0.35, 1.65);
-    fin.castShadow = true;
-    root.add(fin);
+    for (const side of [-1, 1]) {
+      const tipFin = new THREE.Mesh(
+        new THREE.BoxGeometry(0.12, 0.16, 1.15),
+        blazeMat,
+      );
+      tipFin.position.set(side * 4.12, 0.0, -0.52);
+      root.add(tipFin);
+
+      const vFin = new THREE.Mesh(
+        makeTailFinGeometry(1.42, 1.32, 0.42, 0.7, 0.09),
+        bodyMat,
+      );
+      vFin.position.set(side * 0.42, 0.28, 1.65);
+      vFin.rotation.z = -side * 0.34;
+      vFin.castShadow = true;
+      root.add(vFin);
+    }
 
     const burner = new THREE.Mesh(
-      new THREE.ConeGeometry(0.32, 1.6, 10),
+      new THREE.ConeGeometry(0.34, 1.7, 10),
       new THREE.MeshBasicMaterial({
         color: 0xf97316,
         transparent: true,
@@ -1562,7 +1768,7 @@ export function buildEnemyAircraft(
       }),
     );
     burner.rotation.x = Math.PI / 2;
-    burner.position.z = 3.9;
+    burner.position.z = 3.95;
     root.add(burner);
     afterburners.push(burner);
 
@@ -1570,7 +1776,8 @@ export function buildEnemyAircraft(
   }
 
   if (kind === 'bomber') {
-    const skin = createAircraftSkinTexture('#3b4837', '#2c3629', '#ca8a04', maxAniso);
+    // Heavy Twin-Prop Flying Fortress with Dorsal Turret & Yellow Invasion Stripes
+    const skin = createAircraftSkinTexture('#4a583f', '#2e3826', '#eab308', maxAniso);
     const hullMat = new THREE.MeshStandardMaterial({
       map: skin,
       normalMap: enemyNorm,
@@ -1582,6 +1789,11 @@ export function buildEnemyAircraft(
       color: 0x1e242b,
       roughness: 0.45,
       metalness: 0.78,
+    });
+    const stripeMat = new THREE.MeshStandardMaterial({
+      color: 0xeab308,
+      roughness: 0.42,
+      metalness: 0.25,
     });
     const glassMat = new THREE.MeshPhysicalMaterial({
       color: 0x93c5fd,
@@ -1607,6 +1819,23 @@ export function buildEnemyAircraft(
     noseDome.position.z = -4.95;
     root.add(noseDome);
 
+    // Dorsal Gun Turret & Twin Barrels
+    const turret = new THREE.Mesh(
+      new THREE.SphereGeometry(0.54, 12, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+      glassMat,
+    );
+    turret.position.set(0, 1.0, -0.9);
+    root.add(turret);
+    for (const gx of [-0.14, 0.14]) {
+      const gun = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.035, 0.035, 1.1, 6),
+        darkMat,
+      );
+      gun.rotation.x = Math.PI / 2;
+      gun.position.set(gx, 1.24, -0.35);
+      root.add(gun);
+    }
+
     const bombBay = new THREE.Mesh(
       new THREE.BoxGeometry(1.3, 0.5, 4.4),
       darkMat,
@@ -1627,6 +1856,13 @@ export function buildEnemyAircraft(
     root.add(wingL);
 
     for (const side of [-1, 1]) {
+      const invStripe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.82, 0.28, 2.15),
+        stripeMat,
+      );
+      invStripe.position.set(side * 4.85, 0.26, 0.22);
+      root.add(invStripe);
+
       const nacelle = new THREE.Mesh(
         new THREE.CylinderGeometry(0.46, 0.42, 2.9, 12),
         darkMat,
@@ -1669,31 +1905,36 @@ export function buildEnemyAircraft(
     return { root, propellers, afterburners, hitRadius: 5.6 };
   }
 
-  // 'stealth' gunship
-  const stealthSkin = createAircraftSkinTexture('#1c2430', '#111722', '#dc2626', maxAniso);
+  // 'stealth' gunship — Matte Obsidian Flying-Wedge with Ruby Infrared Visor
+  const stealthSkin = createAircraftSkinTexture('#0d111a', '#1b2232', '#ef4444', maxAniso);
   const stealthMat = new THREE.MeshStandardMaterial({
     map: stealthSkin,
     normalMap: enemyNorm,
     normalScale: new THREE.Vector2(0.4, 0.4),
-    roughness: 0.3,
-    metalness: 0.8,
+    roughness: 0.28,
+    metalness: 0.84,
+  });
+  const edgeAccentMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    roughness: 0.36,
+    metalness: 0.55,
   });
   const visorMat = new THREE.MeshPhysicalMaterial({
     color: 0xef4444,
     emissive: 0x7f1d1d,
-    emissiveIntensity: 0.5,
-    roughness: 0.1,
+    emissiveIntensity: 0.65,
+    roughness: 0.08,
     metalness: 0.3,
     clearcoat: 1.0,
   });
 
   const fuse = new THREE.Mesh(
-    new THREE.ConeGeometry(1.15, 7.8, 4),
+    new THREE.ConeGeometry(1.22, 8.1, 4),
     stealthMat,
   );
   fuse.rotation.x = -Math.PI / 2;
   fuse.rotation.z = Math.PI / 4;
-  fuse.scale.set(1.35, 0.52, 1.0);
+  fuse.scale.set(1.42, 0.48, 1.0);
   fuse.castShadow = true;
   root.add(fuse);
 
@@ -1701,35 +1942,43 @@ export function buildEnemyAircraft(
     new THREE.SphereGeometry(0.48, 12, 10),
     visorMat,
   );
-  visor.scale.set(0.95, 0.45, 2.3);
-  visor.position.set(0, 0.35, -1.1);
+  visor.scale.set(0.95, 0.42, 2.35);
+  visor.position.set(0, 0.34, -1.15);
   root.add(visor);
 
-  const wingGeo = makeWingGeometry(4.4, 3.4, 0.85, 2.4, 0.11);
+  const wingGeo = makeWingGeometry(4.65, 3.55, 0.85, 2.6, 0.11);
   const wR = new THREE.Mesh(wingGeo, stealthMat);
-  wR.position.set(0.55, 0, -0.8);
+  wR.position.set(0.55, 0, -0.85);
   wR.castShadow = true;
   root.add(wR);
 
   const wL = new THREE.Mesh(wingGeo, stealthMat);
   wL.scale.x = -1;
-  wL.position.set(-0.55, 0, -0.8);
+  wL.position.set(-0.55, 0, -0.85);
   wL.castShadow = true;
   root.add(wL);
 
   const vTailGeo = makeTailFinGeometry(1.5, 1.4, 0.45, 0.9, 0.09);
   for (const side of [-1, 1]) {
+    const edge = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1, 0.09, 4.9),
+      edgeAccentMat,
+    );
+    edge.position.set(side * 2.85, 0.02, 0.55);
+    edge.rotation.y = side * 0.99;
+    root.add(edge);
+
     const vTail = new THREE.Mesh(vTailGeo, stealthMat);
     vTail.position.set(side * 0.75, 0.18, 2.1);
-    vTail.rotation.z = -side * 0.65;
+    vTail.rotation.z = -side * 0.68;
     root.add(vTail);
 
     const b = new THREE.Mesh(
       new THREE.ConeGeometry(0.24, 1.7, 8),
       new THREE.MeshBasicMaterial({
-        color: 0xef4444,
+        color: 0xf43f5e,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.88,
       }),
     );
     b.rotation.x = Math.PI / 2;

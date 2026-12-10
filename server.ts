@@ -17,7 +17,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const LIVERIES: MultiplayerLivery[] = ['player', 'ally1', 'ally2'];
+const LIVERIES: MultiplayerLivery[] = [
+  'ally1',
+  'ally2',
+  'crimson',
+  'gold',
+  'arctic',
+  'obsidian',
+];
 
 const MAX_HP = 900;
 const MAX_BULLETS = 120;
@@ -617,6 +624,7 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
+    app.use('/plane-wars', express.static(distDir));
     app.use(express.static(distDir));
     app.get('*', (req, res) => {
       if (req.path.startsWith('/assets/') || req.path.includes('.')) {
