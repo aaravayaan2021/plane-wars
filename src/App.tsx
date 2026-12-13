@@ -181,10 +181,6 @@ export default function App() {
     engineRef.current?.setJoystick(nx, ny);
   }, []);
 
-  const handleSelectPerk = useCallback((perkId: string) => {
-    engineRef.current?.selectPerk(perkId);
-  }, []);
-
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-slate-950 select-none">
       {/* Dedicated WebGL Canvas Container */}
@@ -210,7 +206,6 @@ export default function App() {
         onTriggerMissile={handleTriggerMissile}
         onVirtualKey={handleVirtualKey}
         onJoystick={handleJoystick}
-        onSelectPerk={handleSelectPerk}
       />
     </main>
   );

@@ -249,11 +249,14 @@ export class PlaneWarsEngine {
   private phase: GamePhase = 'menu';
   private mode: GameMode = 'normal';
   private environment: 'day' | 'sunset' | 'night' | 'storm' = 'day';
+  private skyDomeMat!: THREE.MeshBasicMaterial;
+  private sunHaloMat!: THREE.SpriteMaterial;
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private rimLight!: THREE.DirectionalLight;
   private lightningTimer = 0;
   private lightningFlashDuration = 0;
+  private thunderTimer: number | null = null;
   private victoryTriggered = false;
   private score = 0;
   private highScore = 0;
@@ -268,7 +271,6 @@ export class PlaneWarsEngine {
   private maxPlayerHp = 900;
   private aircraftClass: AircraftClass = 'f35';
   private builtAircraftClass: AircraftClass = 'f35';
-  private turbineSpeedMult = 1;
 
   private bullets = 120;
   private maxBullets = 120;
@@ -293,7 +295,6 @@ export class PlaneWarsEngine {
   private hitFlashTimer = 0;
   private playerDamagedTimer = 0;
   private defeatReason: 'base' | 'player' | null = null;
-  private currentPerkChoices: { id: string; title: string; description: string }[] = [];
 
   private shotsFired = 0;
   private shotsHit = 0;
@@ -463,9 +464,14 @@ export class PlaneWarsEngine {
 
     // Sky Dome
     const skyTex = createSkyDomeTexture();
+    this.skyDomeMat = new THREE.MeshBasicMaterial({
+      map: skyTex,
+      side: THREE.BackSide,
+      fog: false,
+    });
     const skyDome = new THREE.Mesh(
       new THREE.SphereGeometry(2400, 24, 16),
-      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false }),
+      this.skyDomeMat,
     );
     this.scene.add(skyDome);
 
@@ -521,6 +527,7 @@ export class PlaneWarsEngine {
     this.cloudsMesh = env.clouds;
     this.oceanUniforms = env.oceanUniforms;
     this.obstacles = env.obstacles;
+    this.sunHaloMat = env.sunHaloMat;
 
     // Dynamic explosion illumination light
     this.explosionFlashLight = new THREE.PointLight(0xff9e44, 0, 160, 1.6);
@@ -720,18 +727,97 @@ export class PlaneWarsEngine {
     return out;
   }
 
+  private clearThunderTimer(): void {
+    if (this.thunderTimer !== null) {
+      window.clearTimeout(this.thunderTimer);
+      this.thunderTimer = null;
+    }
+  }
+
+  private restoreSunLightForEnv(): void {
+    if (!this.sunLight) return;
+    if (this.environment === 'day') {
+      this.sunLight.color.setHex(0xfff1d6);
+      this.sunLight.intensity = 2.15;
+      this.skyDomeMat?.color.setHex(0xffffff);
+    } else if (this.environment === 'sunset') {
+      this.sunLight.color.setHex(0xff6b00);
+      this.sunLight.intensity = 2.8;
+      this.skyDomeMat?.color.setHex(0xd97757);
+    } else if (this.environment === 'night') {
+      this.sunLight.color.setHex(0x93c5fd);
+      this.sunLight.intensity = 0.75;
+      this.skyDomeMat?.color.setHex(0x0d172a);
+    } else {
+      this.sunLight.color.setHex(0x64748b);
+      this.sunLight.intensity = 0.9;
+      this.skyDomeMat?.color.setHex(0x283548);
+    }
+  }
+
+  private getWingtipLocalOffset(aircraftClass: AircraftClass): { x: number; y: number; z: number } {
+    if (aircraftClass === 'a10') return { x: 6.02, y: -0.14, z: 0.3 };
+    if (aircraftClass === 'su57') return { x: 5.38, y: -0.01, z: 2.12 };
+    return { x: 4.79, y: -0.01, z: 2.24 };
+  }
+
+  private disposeObjectResources(root: THREE.Object3D): void {
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
+    const disposedTexs = new Set<THREE.Texture>();
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
+        if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+          disposedGeos.add(obj.geometry);
+          obj.geometry.dispose();
+        }
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (!mat || disposedMats.has(mat)) continue;
+          disposedMats.add(mat);
+          const rec = mat as unknown as Record<string, unknown>;
+          for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) {
+            const tex = rec[key];
+            if (tex instanceof THREE.Texture && !disposedTexs.has(tex)) {
+              disposedTexs.add(tex);
+              tex.dispose();
+            }
+          }
+          mat.dispose();
+        }
+      }
+    });
+  }
+
+  private snapCameraToPlayer(): void {
+    const lookBack = this.phase === 'playing' && Boolean(this.keys['KeyK']);
+    _forward.set(-Math.sin(this.playerHeading), 0, -Math.cos(this.playerHeading));
+    this.smoothedCamPos
+      .copy(this.playerPos)
+      .addScaledVector(_forward, lookBack ? 18.5 : -18.5);
+    this.smoothedCamPos.y += 4.8;
+    this.camera.position.copy(this.smoothedCamPos);
+    this.updateCamera(0.016);
+    this.camera.updateMatrixWorld();
+  }
+
   public setEnvironment(env: 'day' | 'sunset' | 'night' | 'storm'): void {
     this.environment = env;
+    this.lightningFlashDuration = 0;
+    this.lightningTimer = env === 'storm' ? 2.5 + Math.random() * 4 : 0;
+    this.clearThunderTimer();
     if (!this.sunLight || !this.hemiLight || !this.rimLight) return;
+
+    this.restoreSunLightForEnv();
 
     if (env === 'day') {
       this.hemiLight.color.setHex(0x9bd0ff);
       this.hemiLight.groundColor.setHex(0x3b4d34);
       this.hemiLight.intensity = 0.72;
-      this.sunLight.color.setHex(0xfff1d6);
-      this.sunLight.intensity = 2.15;
       this.rimLight.color.setHex(0x93c5fd);
       this.rimLight.intensity = 0.55;
+      this.sunHaloMat?.color.setHex(0xfff3d1);
+      if (this.sunHaloMat) this.sunHaloMat.opacity = 0.95;
       if (this.scene.fog) {
         this.scene.fog.color.setHex(0x9fb8cf);
         (this.scene.fog as THREE.FogExp2).density = 0.00052;
@@ -741,10 +827,10 @@ export class PlaneWarsEngine {
       this.hemiLight.color.setHex(0x5b3870);
       this.hemiLight.groundColor.setHex(0x381e18);
       this.hemiLight.intensity = 0.6;
-      this.sunLight.color.setHex(0xff6b00);
-      this.sunLight.intensity = 2.8;
       this.rimLight.color.setHex(0xffb703);
       this.rimLight.intensity = 0.9;
+      this.sunHaloMat?.color.setHex(0xff7b29);
+      if (this.sunHaloMat) this.sunHaloMat.opacity = 0.95;
       if (this.scene.fog) {
         this.scene.fog.color.setHex(0x7c3aed);
         (this.scene.fog as THREE.FogExp2).density = 0.00065;
@@ -754,10 +840,10 @@ export class PlaneWarsEngine {
       this.hemiLight.color.setHex(0x0f172a);
       this.hemiLight.groundColor.setHex(0x090d16);
       this.hemiLight.intensity = 0.35;
-      this.sunLight.color.setHex(0x93c5fd);
-      this.sunLight.intensity = 0.75;
       this.rimLight.color.setHex(0x38bdf8);
       this.rimLight.intensity = 0.4;
+      this.sunHaloMat?.color.setHex(0x93c5fd);
+      if (this.sunHaloMat) this.sunHaloMat.opacity = 0.35;
       if (this.scene.fog) {
         this.scene.fog.color.setHex(0x090d16);
         (this.scene.fog as THREE.FogExp2).density = 0.00075;
@@ -767,10 +853,10 @@ export class PlaneWarsEngine {
       this.hemiLight.color.setHex(0x1e293b);
       this.hemiLight.groundColor.setHex(0x0f172a);
       this.hemiLight.intensity = 0.4;
-      this.sunLight.color.setHex(0x64748b);
-      this.sunLight.intensity = 0.9;
       this.rimLight.color.setHex(0x0ea5e9);
       this.rimLight.intensity = 0.5;
+      this.sunHaloMat?.color.setHex(0x64748b);
+      if (this.sunHaloMat) this.sunHaloMat.opacity = 0.2;
       if (this.scene.fog) {
         this.scene.fog.color.setHex(0x0f172a);
         (this.scene.fog as THREE.FogExp2).density = 0.0011;
@@ -792,7 +878,6 @@ export class PlaneWarsEngine {
 
     this.mode = mode;
     this.aircraftClass = aircraftClass;
-    this.turbineSpeedMult = 1;
     if (aircraftClass === 'a10') {
       this.maxPlayerHp = 1400;
       this.maxBullets = 180;
@@ -811,8 +896,10 @@ export class PlaneWarsEngine {
     this.missiles = this.maxMissiles;
 
     if (aircraftClass !== this.builtAircraftClass) {
-      this.playerRig.root.remove(this.muzzleLight);
-      this.scene.remove(this.playerRig.root);
+      const oldRoot = this.playerRig.root;
+      oldRoot.remove(this.muzzleLight);
+      this.scene.remove(oldRoot);
+      this.disposeObjectResources(oldRoot);
       const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
       this.playerRig = buildPlayerJet(maxAniso, this.isSoftwareGl, 'player', aircraftClass);
       this.playerRig.root.add(this.muzzleLight);
@@ -1144,6 +1231,7 @@ export class PlaneWarsEngine {
           this.barrelRollDir = 0;
           this.barrelRollProgress = 0;
           this.barrelLateralPrev = 0;
+          this.snapCameraToPlayer();
         }
       } else {
         this.upsertRemotePlayer(snap, snapSelf);
@@ -1352,6 +1440,7 @@ export class PlaneWarsEngine {
           this.barrelRollProgress = 0;
           this.barrelLateralPrev = 0;
           this.playerRig.root.visible = true;
+          this.snapCameraToPlayer();
           this.waveBanner = 'Back Airborne — Good Hunting';
           this.waveBannerTimer = 2.0;
         } else {
@@ -1440,8 +1529,9 @@ export class PlaneWarsEngine {
         rp.trailTimer = rp.barrelRollDir !== 0 ? 0.035 : 0.055;
         _euler.set(rp.pitch, rp.heading, rp.roll, 'YXZ');
         _quat.setFromEuler(_euler);
-        for (const sx of [-4.79, 4.79]) {
-          _v1.set(sx, -0.01, 2.24).applyQuaternion(_quat).add(rp.pos);
+        const tip = this.getWingtipLocalOffset(rp.aircraftClass);
+        for (const sx of [-tip.x, tip.x]) {
+          _v1.set(sx, tip.y, tip.z).applyQuaternion(_quat).add(rp.pos);
           this.spawnSmokeTrail(_v1, 0xf1f5f9, 0.7);
         }
       }
@@ -1484,52 +1574,12 @@ export class PlaneWarsEngine {
     this.emitHud();
   }
 
-  private getRandomPerks(): { id: string; title: string; description: string }[] {
-    const allPerks = [
-      { id: 'heavy_ammo', title: '⚡ Overclocked Gatling', description: 'Increases max ammo capacity (+60 bullets) and refills ammo.' },
-      { id: 'missile_seeker', title: '🎯 Heat-Seeking Precision', description: 'Equips 2 extra high-explosive seeker missiles.' },
-      { id: 'titanium_armor', title: '🛡️ Titanium Composite Armor', description: 'Permanently increases hull integrity by +500 HP and fully repairs.' },
-      { id: 'base_nanites', title: '🏗️ Nanite Base Repair', description: 'Instantly restores +400 armor integrity to the island airbase.' },
-      { id: 'afterburner_turbines', title: '🚀 Afterburner Turbines', description: 'Boosts max flight speed and supersonic climb rate.' },
-    ];
-    const shuffled = [...allPerks].sort(() => Math.random() - 0.5);
-    return shuffled.slice(0, 3);
-  }
-
-  public selectPerk(perkId: string): void {
-    if (this.phase !== 'perk_select') return;
-
-    if (perkId === 'heavy_ammo') {
-      this.maxBullets += 60;
-      this.bullets = this.maxBullets;
-      this.rearmNotice = 'Perk Applied: Overclocked Gatling (+60 Max Ammo)';
-    } else if (perkId === 'missile_seeker') {
-      this.maxMissiles += 2;
-      this.missiles = this.maxMissiles;
-      this.rearmNotice = 'Perk Applied: Heat-Seeking Precision (+2 Missiles)';
-    } else if (perkId === 'titanium_armor') {
-      this.maxPlayerHp += 500;
-      this.playerHp = this.maxPlayerHp;
-      this.rearmNotice = 'Perk Applied: Titanium Composite Armor (+500 HP)';
-    } else if (perkId === 'base_nanites') {
-      this.baseHp = Math.min(this.maxBaseHp, this.baseHp + 400);
-      this.rearmNotice = 'Perk Applied: Nanite Base Repair (+400 Base HP)';
-    } else if (perkId === 'afterburner_turbines') {
-      this.turbineSpeedMult = 1.18;
-      this.rearmNotice = 'Perk Applied: Afterburner Turbines (Boosted Thrust)';
-    }
-    this.rearmNoticeTimer = 3.0;
-    this.sound.playResupply();
-
-    this.wave++;
-    this.phase = 'playing';
-    this.spawnWave(this.wave);
-    this.emitHud();
-  }
-
   public returnToMenu(): void {
     this.disconnectMultiplayer();
     this.clearDynamicEntities();
+    this.clearThunderTimer();
+    this.lightningFlashDuration = 0;
+    this.restoreSunLightForEnv();
     this.phase = 'menu';
     this.playerRig.root.visible = true;
     this.barrelRollDir = 0;
@@ -2304,7 +2354,7 @@ export class PlaneWarsEngine {
     let targetSpeed = 24; // Smooth combat cruise when idle
     let targetPitch = 0;
     if (thrustInput > 0.08) {
-      targetSpeed = 24 + (92 * this.turbineSpeedMult - 24) * thrustInput;
+      targetSpeed = 24 + (92 - 24) * thrustInput;
       targetPitch = -0.05 * thrustInput;
     } else if (thrustInput < -0.08) {
       targetSpeed = 24 + (-30 - 24) * Math.abs(thrustInput);
@@ -2325,7 +2375,7 @@ export class PlaneWarsEngine {
     // Vertical Up (KeyP) / Down (KeyL)
     const vertInput = (climbUp ? 1 : 0) - (diveDown ? 1 : 0);
     if (vertInput !== 0) {
-      this.playerAltitude += vertInput * 28 * this.turbineSpeedMult * dt;
+      this.playerAltitude += vertInput * 28 * dt;
       targetPitch += vertInput * 0.22;
     }
     const minGroundClearance = groundHeightAt(this.playerPos.x, this.playerPos.z) + 2.2;
@@ -2470,8 +2520,9 @@ export class PlaneWarsEngine {
     ) {
       this.wingtipTrailTimer = this.barrelRollDir !== 0 ? 0.025 : 0.04;
       this.getPlayerQuaternion(_quat);
-      for (const sx of [-4.79, 4.79]) {
-        _v1.set(sx, -0.01, 2.24).applyQuaternion(_quat).add(this.playerPos);
+      const tip = this.getWingtipLocalOffset(this.aircraftClass);
+      for (const sx of [-tip.x, tip.x]) {
+        _v1.set(sx, tip.y, tip.z).applyQuaternion(_quat).add(this.playerPos);
         this.spawnSmokeTrail(_v1, 0xf1f5f9, 0.72);
       }
       if (this.playerMach >= 0.94) {
@@ -3415,6 +3466,7 @@ export class PlaneWarsEngine {
         }
       }
 
+      _prevPos.copy(m.pos);
       m.pos.addScaledVector(m.vel, dt);
       m.mesh.position.copy(m.pos);
       _v3.copy(m.vel).normalize();
@@ -3432,7 +3484,8 @@ export class PlaneWarsEngine {
       let crashed = false;
       if (!m.fromEnemy) {
         for (const e of this.enemies) {
-          if (m.pos.distanceTo(e.pos) <= e.rig.hitRadius + 1.4) {
+          const hitR = e.rig.hitRadius + 1.4;
+          if (distToSegmentSq(e.pos, _prevPos, m.pos) <= hitR * hitR) {
             this.damageEnemy(e, 130, m.byPlayer);
             this.spawnExplosion(m.pos, 1.6);
             this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.3);
@@ -3445,10 +3498,10 @@ export class PlaneWarsEngine {
           }
         }
       } else {
-        if (m.decoyFlare && m.pos.distanceTo(m.decoyFlare.pos) <= 4.4) {
+        if (m.decoyFlare && distToSegmentSq(m.decoyFlare.pos, _prevPos, m.pos) <= 4.4 * 4.4) {
           this.spawnExplosion(m.pos, 1.1);
           crashed = true;
-        } else if (m.pos.distanceTo(this.playerPos) <= 3.4) {
+        } else if (distToSegmentSq(this.playerPos, _prevPos, m.pos) <= 3.4 * 3.4) {
           this.damagePlayer(55);
           this.spawnExplosion(m.pos, 1.5);
           this.hitFlashTimer = 0.35;
@@ -3460,7 +3513,7 @@ export class PlaneWarsEngine {
           crashed = true;
         } else {
           for (const ally of this.allies) {
-            if (ally.state !== 'down' && m.pos.distanceTo(ally.pos) <= 3.4) {
+            if (ally.state !== 'down' && distToSegmentSq(ally.pos, _prevPos, m.pos) <= 3.4 * 3.4) {
               this.damageAlly(ally, 55);
               this.spawnExplosion(m.pos, 1.4);
               for (let k = 0; k < 6; k++) {
@@ -3553,7 +3606,7 @@ export class PlaneWarsEngine {
   }
 
   private damageBase(dmg: number): void {
-    if (this.mode === 'f16') return;
+    if (this.mode !== 'normal') return;
     this.baseHp = Math.max(0, this.baseHp - dmg);
     this.sound.playBaseHit();
     if (this.baseHp <= 0 && this.phase === 'playing') {
@@ -3987,7 +4040,6 @@ export class PlaneWarsEngine {
       killFeed: this.killFeed,
       leaderRadio: this.leaderRadio,
       rearmNotice: this.rearmNotice,
-      perkChoices: this.phase === 'perk_select' ? this.currentPerkChoices : undefined,
       outOfBoundsWarning: Math.hypot(this.playerPos.x, this.playerPos.z) > 700,
       radarBlips,
       playerRadar: {
@@ -4070,8 +4122,18 @@ export class PlaneWarsEngine {
           this.lightningFlashDuration = 0.22;
           this.sunLight.intensity = 7.5;
           this.sunLight.color.setHex(0xf0fdf4);
-          setTimeout(() => {
-            this.sound.playThunder();
+          this.skyDomeMat?.color.setHex(0x64748b);
+          this.clearThunderTimer();
+          this.thunderTimer = window.setTimeout(() => {
+            this.thunderTimer = null;
+            if (
+              !this.disposed &&
+              this.environment === 'storm' &&
+              (this.phase === 'playing' ||
+                (this.phase === 'paused' && this.mode === 'multiplayer'))
+            ) {
+              this.sound.playThunder();
+            }
           }, 250 + Math.random() * 700);
         }
       }
@@ -4079,8 +4141,7 @@ export class PlaneWarsEngine {
       if (this.lightningFlashDuration > 0) {
         this.lightningFlashDuration -= dt;
         if (this.lightningFlashDuration <= 0) {
-          this.sunLight.intensity = this.environment === 'storm' ? 0.9 : 2.15;
-          this.sunLight.color.setHex(this.environment === 'storm' ? 0x64748b : 0xfff1d6);
+          this.restoreSunLightForEnv();
         }
       }
 
@@ -4110,7 +4171,7 @@ export class PlaneWarsEngine {
             this.wave++;
             this.spawnF16Challenger();
           } else {
-            // Auto-rearm gun & missiles and trigger Roguelite Perk Selection
+            // Auto-rearm gun & missiles and launch next wave
             this.bullets = this.maxBullets;
             this.missiles = this.maxMissiles;
             this.missileCooldown = 0;
@@ -4124,9 +4185,8 @@ export class PlaneWarsEngine {
                 ally.state = 'combat';
               }
             }
-            this.currentPerkChoices = this.getRandomPerks();
-            this.phase = 'perk_select';
-            this.sound.playWaveAlert();
+            this.wave++;
+            this.spawnWave(this.wave);
           }
         }
       }
@@ -4226,6 +4286,7 @@ export class PlaneWarsEngine {
   public dispose(): void {
     this.disposed = true;
     this.disconnectMultiplayer();
+    this.clearThunderTimer();
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
 

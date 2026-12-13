@@ -45,7 +45,6 @@ interface TacticalHudProps {
   onTriggerMissile: () => void;
   onVirtualKey: (code: string, pressed: boolean) => void;
   onJoystick: (nx: number, ny: number) => void;
-  onSelectPerk: (perkId: string) => void;
 }
 
 const HUD_THEMES = [
@@ -77,6 +76,14 @@ const TabletHoldButton: React.FC<TabletHoldButtonProps> = ({
   const [pressed, setPressed] = useState(false);
   const onVirtualKeyRef = useRef(onVirtualKey);
   onVirtualKeyRef.current = onVirtualKey;
+
+  useEffect(() => {
+    if (disabled && activePointerId.current !== null) {
+      activePointerId.current = null;
+      setPressed(false);
+      onVirtualKeyRef.current(keyCode, false);
+    }
+  }, [disabled, keyCode]);
 
   useEffect(() => {
     return () => {
@@ -216,7 +223,7 @@ const TabletFlightControls: React.FC<TabletFlightControlsProps> = ({
           onPointerUp={(e) => releaseJoystick(e.pointerId)}
           onPointerCancel={(e) => releaseJoystick(e.pointerId)}
           onLostPointerCapture={(e) => releaseJoystick(e.pointerId)}
-          className="relative flex h-36 w-36 touch-none select-none items-center justify-center rounded-full border-2 border-sky-400/50 bg-slate-950/75 shadow-2xl backdrop-blur-sm sm:h-40 sm:w-40"
+          className="relative flex h-36 w-36 touch-none select-none items-center justify-center rounded-full border-2 border-sky-400/50 bg-slate-950/85 shadow-2xl sm:h-40 sm:w-40"
         >
           {/* Crosshair & outer guide ring */}
           <div className="pointer-events-none absolute inset-4 rounded-full border border-sky-400/20" />
@@ -376,7 +383,6 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
   onTriggerMissile,
   onVirtualKey,
   onJoystick,
-  onSelectPerk,
 }) => {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [enemyBoxCollapsed, setEnemyBoxCollapsed] = useState(false);
@@ -1440,7 +1446,11 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
           <div className="flex flex-col gap-2">
             <button
               type="button"
-              onClick={onToggleMute}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleMute();
+              }}
               aria-label={muted ? 'Unmute audio' : 'Mute audio'}
               className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/15 bg-slate-950/85 text-slate-200 transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-sky-400"
             >
@@ -1455,7 +1465,11 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
               <>
                 <button
                   type="button"
-                  onClick={onTogglePause}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onTogglePause();
+                  }}
                   aria-label={hud.phase === 'paused' ? 'Resume game' : 'Pause game'}
                   className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/15 bg-slate-950/85 text-slate-200 transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-sky-400"
                 >
@@ -1520,7 +1534,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
 
       {/* CENTER OVERLAYS: Title Menu, Pause, Victory, Game Over */}
       {hud.phase === 'menu' && (
-        <div className="pointer-events-auto mx-auto my-auto w-[min(580px,92vw)] max-h-[85vh] overflow-y-auto rounded-xl border border-white/15 bg-slate-950/92 p-5 text-slate-100 shadow-2xl">
+        <div className="pointer-events-auto mx-auto my-auto w-[min(580px,92vw)] max-h-[calc(100vh-110px)] overflow-y-auto rounded-xl border border-white/15 bg-slate-950/92 p-5 text-slate-100 shadow-2xl">
           <div className="flex items-center justify-between gap-4">
             <h1 className="font-display text-3xl font-bold tracking-tight text-white sm:text-4xl">
               Plane Wars
@@ -1801,43 +1815,6 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
 
           <div className="mt-4 text-xs text-slate-400">
             Fly through the green Island Rings to heal &amp; rearm · Press 4 for Cockpit View.
-          </div>
-        </div>
-      )}
-
-      {hud.phase === 'perk_select' && (
-        <div className="pointer-events-auto mx-auto my-auto w-[min(540px,94vw)] rounded-xl border border-cyan-400/50 bg-slate-950/95 p-7 text-slate-100 shadow-2xl">
-          <div className="flex items-center gap-3">
-            <Zap className="h-7 w-7 text-cyan-400" />
-            <h2 className="font-display text-2xl font-bold text-cyan-300">
-              Tactical Perk Upgrade · Wave {hud.wave} Cleared
-            </h2>
-          </div>
-          <p className="mt-2 text-sm text-slate-300">
-            Select 1 combat upgrade to enhance your interceptor or island airbase for the next wave:
-          </p>
-
-          <div className="mt-5 grid grid-cols-1 gap-3">
-            {hud.perkChoices?.map((perk) => (
-              <button
-                key={perk.id}
-                type="button"
-                onClick={() => onSelectPerk(perk.id)}
-                className="group flex flex-col items-start rounded-lg border border-white/15 bg-slate-900/90 p-4 text-left transition-all hover:border-cyan-400/80 hover:bg-cyan-950/40"
-              >
-                <div className="flex items-center justify-between w-full">
-                  <span className="font-display text-base font-bold text-white group-hover:text-cyan-300">
-                    {perk.title}
-                  </span>
-                  <span className="rounded bg-cyan-500/20 px-2 py-0.5 text-xs font-semibold text-cyan-300 border border-cyan-500/30">
-                    Select Upgrade
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-slate-400">
-                  {perk.description}
-                </p>
-              </button>
-            ))}
           </div>
         </div>
       )}
@@ -2225,24 +2202,19 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
               {hud.cockpitView && (
                 <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-white/10 pt-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('Space', true);
-                      }}
-                      onMouseUp={() => onVirtualKey('Space', false)}
-                      onMouseLeave={() => onVirtualKey('Space', false)}
-                      onTouchStart={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('Space', true);
-                      }}
-                      onTouchEnd={() => onVirtualKey('Space', false)}
-                      onTouchCancel={() => onVirtualKey('Space', false)}
-                      className="rounded border border-amber-400/60 bg-amber-950/70 px-2.5 py-1 text-[11px] font-bold tracking-wide text-amber-300 transition-colors active:bg-amber-500 active:text-slate-950"
+                    <TabletHoldButton
+                      keyCode="Space"
+                      onVirtualKey={onVirtualKey}
+                      disabled={hud.bullets === 0}
+                      ariaLabel="Fire Minigun"
+                      className={`rounded border px-2.5 py-1 text-[11px] font-bold tracking-wide transition-colors ${
+                        hud.bullets > 0
+                          ? 'border-amber-400/60 bg-amber-950/70 text-amber-300 active:bg-amber-500 active:text-slate-950'
+                          : 'border-white/10 bg-slate-900/70 text-slate-500'
+                      }`}
                     >
                       GUN [Space]
-                    </button>
+                    </TabletHoldButton>
 
                     <button
                       type="button"
@@ -2261,21 +2233,11 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                       MISSILE [Enter]
                     </button>
 
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('KeyO', true);
-                      }}
-                      onMouseUp={() => onVirtualKey('KeyO', false)}
-                      onMouseLeave={() => onVirtualKey('KeyO', false)}
-                      onTouchStart={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('KeyO', true);
-                      }}
-                      onTouchEnd={() => onVirtualKey('KeyO', false)}
-                      onTouchCancel={() => onVirtualKey('KeyO', false)}
+                    <TabletHoldButton
+                      keyCode="KeyO"
+                      onVirtualKey={onVirtualKey}
                       disabled={hud.flares === 0}
+                      ariaLabel="Deploy Countermeasure Flares"
                       className={`rounded border px-2.5 py-1 text-[11px] font-bold tracking-wide transition-colors ${
                         hud.flares > 0
                           ? 'border-orange-400/70 bg-orange-950/75 text-orange-300 hover:bg-orange-900/80 active:bg-orange-500 active:text-slate-950'
@@ -2283,22 +2245,12 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                       }`}
                     >
                       FLARES [O]
-                    </button>
+                    </TabletHoldButton>
 
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('ArrowUp', true);
-                      }}
-                      onMouseUp={() => onVirtualKey('ArrowUp', false)}
-                      onMouseLeave={() => onVirtualKey('ArrowUp', false)}
-                      onTouchStart={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('ArrowUp', true);
-                      }}
-                      onTouchEnd={() => onVirtualKey('ArrowUp', false)}
-                      onTouchCancel={() => onVirtualKey('ArrowUp', false)}
+                    <TabletHoldButton
+                      keyCode="ArrowUp"
+                      onVirtualKey={onVirtualKey}
+                      ariaLabel="Engage Afterburner"
                       className={`rounded border px-2.5 py-1 text-[11px] font-bold tracking-wide transition-colors ${
                         hud.supersonic
                           ? 'border-sky-400 bg-sky-500/25 text-sky-200'
@@ -2306,102 +2258,52 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                       }`}
                     >
                       AFTERBURNER [↑]
-                    </button>
+                    </TabletHoldButton>
 
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('ArrowDown', true);
-                      }}
-                      onMouseUp={() => onVirtualKey('ArrowDown', false)}
-                      onMouseLeave={() => onVirtualKey('ArrowDown', false)}
-                      onTouchStart={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('ArrowDown', true);
-                      }}
-                      onTouchEnd={() => onVirtualKey('ArrowDown', false)}
-                      onTouchCancel={() => onVirtualKey('ArrowDown', false)}
+                    <TabletHoldButton
+                      keyCode="ArrowDown"
+                      onVirtualKey={onVirtualKey}
+                      ariaLabel="Airbrake"
                       className="rounded border border-white/20 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 active:bg-slate-700"
                     >
                       BRAKE [↓]
-                    </button>
+                    </TabletHoldButton>
 
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('KeyP', true);
-                      }}
-                      onMouseUp={() => onVirtualKey('KeyP', false)}
-                      onMouseLeave={() => onVirtualKey('KeyP', false)}
-                      onTouchStart={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('KeyP', true);
-                      }}
-                      onTouchEnd={() => onVirtualKey('KeyP', false)}
-                      onTouchCancel={() => onVirtualKey('KeyP', false)}
+                    <TabletHoldButton
+                      keyCode="KeyP"
+                      onVirtualKey={onVirtualKey}
+                      ariaLabel="Climb"
                       className="rounded border border-white/20 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 active:bg-slate-700"
                     >
                       CLIMB [P]
-                    </button>
+                    </TabletHoldButton>
 
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('KeyL', true);
-                      }}
-                      onMouseUp={() => onVirtualKey('KeyL', false)}
-                      onMouseLeave={() => onVirtualKey('KeyL', false)}
-                      onTouchStart={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('KeyL', true);
-                      }}
-                      onTouchEnd={() => onVirtualKey('KeyL', false)}
-                      onTouchCancel={() => onVirtualKey('KeyL', false)}
+                    <TabletHoldButton
+                      keyCode="KeyL"
+                      onVirtualKey={onVirtualKey}
+                      ariaLabel="Dive"
                       className="rounded border border-white/20 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 active:bg-slate-700"
                     >
                       DIVE [L]
-                    </button>
+                    </TabletHoldButton>
 
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('KeyA', true);
-                      }}
-                      onMouseUp={() => onVirtualKey('KeyA', false)}
-                      onMouseLeave={() => onVirtualKey('KeyA', false)}
-                      onTouchStart={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('KeyA', true);
-                      }}
-                      onTouchEnd={() => onVirtualKey('KeyA', false)}
-                      onTouchCancel={() => onVirtualKey('KeyA', false)}
+                    <TabletHoldButton
+                      keyCode="KeyA"
+                      onVirtualKey={onVirtualKey}
+                      ariaLabel="Barrel Roll Left"
                       className="rounded border border-sky-400/50 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-sky-300 hover:bg-slate-800 active:bg-sky-500 active:text-slate-950"
                     >
                       ROLL L [A]
-                    </button>
+                    </TabletHoldButton>
 
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('KeyD', true);
-                      }}
-                      onMouseUp={() => onVirtualKey('KeyD', false)}
-                      onMouseLeave={() => onVirtualKey('KeyD', false)}
-                      onTouchStart={(e) => {
-                        e.preventDefault();
-                        onVirtualKey('KeyD', true);
-                      }}
-                      onTouchEnd={() => onVirtualKey('KeyD', false)}
-                      onTouchCancel={() => onVirtualKey('KeyD', false)}
+                    <TabletHoldButton
+                      keyCode="KeyD"
+                      onVirtualKey={onVirtualKey}
+                      ariaLabel="Barrel Roll Right"
                       className="rounded border border-sky-400/50 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-sky-300 hover:bg-slate-800 active:bg-sky-500 active:text-slate-950"
                     >
                       ROLL R [D]
-                    </button>
+                    </TabletHoldButton>
                   </div>
 
                   <div className="flex items-center gap-1.5">

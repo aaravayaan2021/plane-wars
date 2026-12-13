@@ -459,7 +459,7 @@ function stepRooms(dt: number, now: number): void {
               m.z - target.z,
             );
             for (const f of room.flares) {
-              if (f.life <= 0.25) continue;
+              if (f.life <= 0.25 || f.ownerId === m.ownerId) continue;
               const distMissile = Math.hypot(m.x - f.x, m.y - f.y, m.z - f.z);
               const distTarget = Math.hypot(target.x - f.x, target.y - f.y, target.z - f.z);
               if (
@@ -792,6 +792,16 @@ async function startServer(): Promise<void> {
 
       if (msg.type === 'fire_bullet') {
         if (!activePlayer.alive || activePlayer.bullets <= 0) return;
+        if (
+          !Number.isFinite(msg.ox) ||
+          !Number.isFinite(msg.oy) ||
+          !Number.isFinite(msg.oz) ||
+          !Number.isFinite(msg.dx) ||
+          !Number.isFinite(msg.dy) ||
+          !Number.isFinite(msg.dz)
+        ) {
+          return;
+        }
         if (now - activePlayer.lastBulletAt < 32) return;
         activePlayer.lastBulletAt = now;
         activePlayer.bullets -= 1;
@@ -832,6 +842,16 @@ async function startServer(): Promise<void> {
 
       if (msg.type === 'fire_missile') {
         if (!activePlayer.alive || activePlayer.missiles <= 0) return;
+        if (
+          !Number.isFinite(msg.ox) ||
+          !Number.isFinite(msg.oy) ||
+          !Number.isFinite(msg.oz) ||
+          !Number.isFinite(msg.dx) ||
+          !Number.isFinite(msg.dy) ||
+          !Number.isFinite(msg.dz)
+        ) {
+          return;
+        }
         if (now - activePlayer.lastMissileAt < MISSILE_COOLDOWN_MS) return;
         activePlayer.lastMissileAt = now;
         activePlayer.missiles -= 1;

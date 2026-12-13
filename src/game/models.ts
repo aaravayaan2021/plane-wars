@@ -2288,22 +2288,22 @@ export function buildEnvironment(
   ocean: THREE.Mesh;
   oceanUniforms: { uTime: { value: number } };
   obstacles: DestructibleObstacle[];
+  sunHaloMat: THREE.SpriteMaterial;
 } {
   const terrainTex = createTerrainTexture(maxAniso);
   const terrainNorm = createTerrainNormalMap(maxAniso);
   const waterNorm = createWaterNormalMap(maxAniso);
 
   // 0. Glowing Solar Disc + Atmospheric Halo aligned with Sun DirectionalLight
-  const sunHalo = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: createParticleGlowTexture(),
-      color: 0xfff3d1,
-      transparent: true,
-      opacity: 0.95,
-      fog: false,
-      depthWrite: false,
-    }),
-  );
+  const sunHaloMat = new THREE.SpriteMaterial({
+    map: createParticleGlowTexture(),
+    color: 0xfff3d1,
+    transparent: true,
+    opacity: 0.95,
+    fog: false,
+    depthWrite: false,
+  });
+  const sunHalo = new THREE.Sprite(sunHaloMat);
   sunHalo.position.set(1120, 1440, 800);
   sunHalo.scale.set(420, 420, 1);
   scene.add(sunHalo);
@@ -2920,5 +2920,5 @@ export function buildEnvironment(
   clouds.frustumCulled = false;
   scene.add(clouds);
 
-  return { clouds, ocean, oceanUniforms, obstacles };
+  return { clouds, ocean, oceanUniforms, obstacles, sunHaloMat };
 }
