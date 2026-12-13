@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SoundEngine } from './audio';
 import {
   AirbaseRig,
@@ -230,7 +231,18 @@ export class PlaneWarsEngine {
   private playerRig!: PlayerJetRig;
   private airbaseRig!: AirbaseRig;
   private cloudsMesh!: THREE.InstancedMesh;
+  private cloudMat!: THREE.MeshBasicMaterial;
   private oceanUniforms!: { uTime: { value: number } };
+  private oceanEnvUniforms!: {
+    uDeepColor: { value: THREE.Color };
+    uReefColor: { value: THREE.Color };
+    uSkyColor: { value: THREE.Color };
+    uSunColor: { value: THREE.Color };
+    uSunDir: { value: THREE.Vector3 };
+  };
+  private starsMat!: THREE.PointsMaterial;
+  private rainLines!: THREE.LineSegments;
+  private rainPositions!: Float32Array;
   private explosionFlashLight!: THREE.PointLight;
   private muzzleLight!: THREE.PointLight;
   private wingtipTrailTimer = 0;
@@ -366,13 +378,13 @@ export class PlaneWarsEngine {
   private enemyBulletMat = new THREE.MeshBasicMaterial({ color: 0xff3b3b });
   private flareGeo = new THREE.SphereGeometry(0.34, 6, 6);
   private flareMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4 });
-  private bombGeo = new THREE.SphereGeometry(0.65, 10, 10);
+  private bombGeo = PlaneWarsEngine.createMk82BombGeometry();
   private bombMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    emissive: 0xef4444,
-    emissiveIntensity: 0.75,
-    roughness: 0.3,
-    metalness: 0.8,
+    color: 0x3f4a3c,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 0.35,
+    roughness: 0.36,
+    metalness: 0.72,
   });
   private rockDebrisGeo = new THREE.DodecahedronGeometry(0.95, 0);
   private woodDebrisGeo = new THREE.BoxGeometry(0.36, 1.45, 0.34);
@@ -392,6 +404,32 @@ export class PlaneWarsEngine {
     roughness: 0.86,
     metalness: 0.02,
   });
+
+  private static createMk82BombGeometry(): THREE.BufferGeometry {
+    const parts: THREE.BufferGeometry[] = [];
+    // Body along -Z (nose toward -Z, tail fins at +Z)
+    const body = new THREE.CylinderGeometry(0.32, 0.32, 1.8, 12);
+    body.rotateX(Math.PI / 2);
+    parts.push(body.toNonIndexed());
+
+    const nose = new THREE.ConeGeometry(0.32, 0.72, 12);
+    nose.rotateX(-Math.PI / 2);
+    nose.translate(0, 0, -1.26);
+    parts.push(nose.toNonIndexed());
+
+    const tailCone = new THREE.CylinderGeometry(0.18, 0.32, 0.55, 10);
+    tailCone.rotateX(Math.PI / 2);
+    tailCone.translate(0, 0, 1.15);
+    parts.push(tailCone.toNonIndexed());
+
+    for (let i = 0; i < 4; i++) {
+      const fin = new THREE.BoxGeometry(0.05, 0.64, 0.52);
+      fin.rotateZ((i * Math.PI) / 2 + Math.PI / 4);
+      fin.translate(0, 0, 1.28);
+      parts.push(fin.toNonIndexed());
+    }
+    return mergeGeometries(parts)!;
+  }
 
   constructor(container: HTMLElement, onHudUpdate: (hud: HudState) => void) {
     this.container = container;
@@ -506,7 +544,7 @@ export class PlaneWarsEngine {
     this.glowTexture = createParticleGlowTexture();
 
     // Pre-allocate reusable smoke/explosion sprite pool (zero per-frame SpriteMaterial allocations)
-    const poolSize = this.isSoftwareGl ? 110 : 230;
+    const poolSize = this.isSoftwareGl ? 140 : 320;
     for (let i = 0; i < poolSize; i++) {
       const sprite = new THREE.Sprite(
         new THREE.SpriteMaterial({
@@ -522,12 +560,46 @@ export class PlaneWarsEngine {
       this.freeSprites.push(sprite);
     }
 
-    // Build Island terrain, ocean, trees, rocks, clouds
+    // Build Island terrain, ocean, trees, rocks, clouds & night stars
     const env = buildEnvironment(this.scene, maxAniso);
     this.cloudsMesh = env.clouds;
+    this.cloudMat = env.cloudMat;
     this.oceanUniforms = env.oceanUniforms;
+    this.oceanEnvUniforms = env.oceanEnvUniforms;
     this.obstacles = env.obstacles;
     this.sunHaloMat = env.sunHaloMat;
+    this.starsMat = env.starsMat;
+
+    // Storm Rain Streak Overlay (3D world-space rain streaks around camera)
+    const rainCount = 260;
+    this.rainPositions = new Float32Array(rainCount * 6);
+    for (let i = 0; i < rainCount; i++) {
+      const rx = (Math.random() - 0.5) * 110;
+      const ry = (Math.random() - 0.5) * 70;
+      const rz = (Math.random() - 0.5) * 110;
+      const idx = i * 6;
+      this.rainPositions[idx] = rx;
+      this.rainPositions[idx + 1] = ry;
+      this.rainPositions[idx + 2] = rz;
+      this.rainPositions[idx + 3] = rx - 0.35;
+      this.rainPositions[idx + 4] = ry - 2.6;
+      this.rainPositions[idx + 5] = rz - 0.25;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(this.rainPositions, 3),
+    );
+    const rainMat = new THREE.LineBasicMaterial({
+      color: 0xcbd5e1,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
 
     // Dynamic explosion illumination light
     this.explosionFlashLight = new THREE.PointLight(0xff9e44, 0, 160, 1.6);
@@ -551,6 +623,15 @@ export class PlaneWarsEngine {
   }
 
   private handleKeyDown = (e: KeyboardEvent): void => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target?.isContentEditable
+    ) {
+      return;
+    }
+
     if (
       e.code === 'ArrowUp' ||
       e.code === 'ArrowDown' ||
@@ -818,6 +899,18 @@ export class PlaneWarsEngine {
       this.rimLight.intensity = 0.55;
       this.sunHaloMat?.color.setHex(0xfff3d1);
       if (this.sunHaloMat) this.sunHaloMat.opacity = 0.95;
+      if (this.cloudMat) {
+        this.cloudMat.color.setHex(0xffffff);
+        this.cloudMat.opacity = 0.88;
+      }
+      if (this.starsMat) this.starsMat.opacity = 0.0;
+      if (this.oceanEnvUniforms) {
+        this.oceanEnvUniforms.uDeepColor.value.setHex(0x042b47);
+        this.oceanEnvUniforms.uReefColor.value.setHex(0x147b82);
+        this.oceanEnvUniforms.uSkyColor.value.setHex(0x8ec5ea);
+        this.oceanEnvUniforms.uSunColor.value.setHex(0xfff1d6);
+      }
+      if (this.rainLines) this.rainLines.visible = false;
       if (this.scene.fog) {
         this.scene.fog.color.setHex(0x9fb8cf);
         (this.scene.fog as THREE.FogExp2).density = 0.00052;
@@ -831,6 +924,18 @@ export class PlaneWarsEngine {
       this.rimLight.intensity = 0.9;
       this.sunHaloMat?.color.setHex(0xff7b29);
       if (this.sunHaloMat) this.sunHaloMat.opacity = 0.95;
+      if (this.cloudMat) {
+        this.cloudMat.color.setHex(0xfdba74);
+        this.cloudMat.opacity = 0.86;
+      }
+      if (this.starsMat) this.starsMat.opacity = 0.28;
+      if (this.oceanEnvUniforms) {
+        this.oceanEnvUniforms.uDeepColor.value.setHex(0x0e1c36);
+        this.oceanEnvUniforms.uReefColor.value.setHex(0x2a4f5e);
+        this.oceanEnvUniforms.uSkyColor.value.setHex(0xd97757);
+        this.oceanEnvUniforms.uSunColor.value.setHex(0xff7b29);
+      }
+      if (this.rainLines) this.rainLines.visible = false;
       if (this.scene.fog) {
         this.scene.fog.color.setHex(0x7c3aed);
         (this.scene.fog as THREE.FogExp2).density = 0.00065;
@@ -843,7 +948,19 @@ export class PlaneWarsEngine {
       this.rimLight.color.setHex(0x38bdf8);
       this.rimLight.intensity = 0.4;
       this.sunHaloMat?.color.setHex(0x93c5fd);
-      if (this.sunHaloMat) this.sunHaloMat.opacity = 0.35;
+      if (this.sunHaloMat) this.sunHaloMat.opacity = 0.38;
+      if (this.cloudMat) {
+        this.cloudMat.color.setHex(0x1e293b);
+        this.cloudMat.opacity = 0.56;
+      }
+      if (this.starsMat) this.starsMat.opacity = 0.92;
+      if (this.oceanEnvUniforms) {
+        this.oceanEnvUniforms.uDeepColor.value.setHex(0x030b1a);
+        this.oceanEnvUniforms.uReefColor.value.setHex(0x08233a);
+        this.oceanEnvUniforms.uSkyColor.value.setHex(0x1e293b);
+        this.oceanEnvUniforms.uSunColor.value.setHex(0x93c5fd);
+      }
+      if (this.rainLines) this.rainLines.visible = false;
       if (this.scene.fog) {
         this.scene.fog.color.setHex(0x090d16);
         (this.scene.fog as THREE.FogExp2).density = 0.00075;
@@ -857,6 +974,18 @@ export class PlaneWarsEngine {
       this.rimLight.intensity = 0.5;
       this.sunHaloMat?.color.setHex(0x64748b);
       if (this.sunHaloMat) this.sunHaloMat.opacity = 0.2;
+      if (this.cloudMat) {
+        this.cloudMat.color.setHex(0x334155);
+        this.cloudMat.opacity = 0.94;
+      }
+      if (this.starsMat) this.starsMat.opacity = 0.0;
+      if (this.oceanEnvUniforms) {
+        this.oceanEnvUniforms.uDeepColor.value.setHex(0x071524);
+        this.oceanEnvUniforms.uReefColor.value.setHex(0x143342);
+        this.oceanEnvUniforms.uSkyColor.value.setHex(0x334155);
+        this.oceanEnvUniforms.uSunColor.value.setHex(0x64748b);
+      }
+      if (this.rainLines) this.rainLines.visible = true;
       if (this.scene.fog) {
         this.scene.fog.color.setHex(0x0f172a);
         (this.scene.fog as THREE.FogExp2).density = 0.0011;
@@ -2160,32 +2289,79 @@ export class PlaneWarsEngine {
   private spawnExplosion(pos: THREE.Vector3, scale = 1): void {
     this.sound.playExplosion(scale);
     this.explosionFlashLight.position.copy(pos);
-    this.explosionFlashLight.intensity = 95 * scale;
+    this.explosionFlashLight.intensity = 115 * scale;
     const dist = this.playerPos.distanceTo(pos);
-    if (dist < 130) {
+    if (dist < 135) {
       this.cameraShakeAmp = Math.max(
         this.cameraShakeAmp,
-        (1 - dist / 130) * 0.45 * scale,
+        (1 - dist / 135) * 0.48 * scale,
       );
     }
-    const count = this.isSoftwareGl ? 7 : 14;
-    for (let i = 0; i < count; i++) {
-      const startScale = (2.8 + Math.random() * 2.5) * scale;
-      const colorHex = i % 3 === 0 ? 0xfef08a : i % 3 === 1 ? 0xf97316 : 0x475569;
-      const sprite = this.acquireParticleSprite(pos, colorHex, 0.92, startScale);
+
+    // 1. Blinding Core Flash Burst
+    const flash = this.acquireParticleSprite(pos, 0xffffff, 0.98, 4.4 * scale);
+    if (flash) {
+      this.particles.push({
+        sprite: flash,
+        vel: new THREE.Vector3(0, 1.5, 0),
+        life: 0,
+        maxLife: 0.19,
+        startScale: 4.4 * scale,
+        endScale: 10.5 * scale,
+      });
+    }
+
+    // 2. Incandescent Fireball Billows + Rising Soot Plume + Fast Embers
+    const billowCount = this.isSoftwareGl ? 6 : 12;
+    for (let i = 0; i < billowCount; i++) {
+      const isFire = i % 3 !== 2;
+      const startScale = (isFire ? 2.4 + Math.random() * 2.0 : 3.2 + Math.random() * 2.6) * scale;
+      const colorHex = isFire
+        ? i % 3 === 0
+          ? 0xfef08a
+          : 0xf97316
+        : 0x334155;
+      const sprite = this.acquireParticleSprite(pos, colorHex, isFire ? 0.94 : 0.72, startScale);
       if (!sprite) break;
 
       this.particles.push({
         sprite,
         vel: new THREE.Vector3(
-          (Math.random() - 0.5) * 26 * scale,
-          (Math.random() * 14 + 2) * scale,
-          (Math.random() - 0.5) * 26 * scale,
+          (Math.random() - 0.5) * (isFire ? 22 : 12) * scale,
+          (Math.random() * 14 + (isFire ? 2 : 8)) * scale,
+          (Math.random() - 0.5) * (isFire ? 22 : 12) * scale,
         ),
         life: 0,
-        maxLife: 0.45 + Math.random() * 0.45,
+        maxLife: (isFire ? 0.42 : 0.88) + Math.random() * 0.35,
         startScale,
-        endScale: startScale * 2.6,
+        endScale: startScale * (isFire ? 2.5 : 3.4),
+      });
+    }
+
+    const sparkCount = this.isSoftwareGl ? 4 : 8;
+    for (let s = 0; s < sparkCount; s++) {
+      const startScale = (0.9 + Math.random() * 0.8) * scale;
+      const spark = this.acquireParticleSprite(
+        pos,
+        s % 2 === 0 ? 0xfde047 : 0xfb923c,
+        0.95,
+        startScale,
+      );
+      if (!spark) break;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = (Math.random() - 0.3) * Math.PI;
+      const spd = (26 + Math.random() * 26) * scale;
+      this.particles.push({
+        sprite: spark,
+        vel: new THREE.Vector3(
+          Math.cos(theta) * Math.cos(phi) * spd,
+          Math.sin(phi) * spd + 6,
+          Math.sin(theta) * Math.cos(phi) * spd,
+        ),
+        life: 0,
+        maxLife: 0.34 + Math.random() * 0.25,
+        startScale,
+        endScale: 0.25 * scale,
       });
     }
   }
@@ -3216,12 +3392,17 @@ export class PlaneWarsEngine {
     const mesh = new THREE.Mesh(this.bombGeo, this.bombMat);
     mesh.position.copy(enemy.pos);
     mesh.position.y -= 1.2;
+    const vel = enemy.vel.clone().multiplyScalar(0.35);
+    if (vel.lengthSq() > 0.01) {
+      _v3.copy(vel).normalize();
+      mesh.quaternion.setFromUnitVectors(_minusZ, _v3);
+    }
     this.scene.add(mesh);
 
     this.bombs.push({
       mesh,
       pos: mesh.position.clone(),
-      vel: enemy.vel.clone().multiplyScalar(0.35),
+      vel,
       damage: 45,
     });
   }
@@ -3578,6 +3759,10 @@ export class PlaneWarsEngine {
       bomb.vel.y -= 28 * dt;
       bomb.pos.addScaledVector(bomb.vel, dt);
       bomb.mesh.position.copy(bomb.pos);
+      if (bomb.vel.lengthSq() > 0.01) {
+        _v3.copy(bomb.vel).normalize();
+        bomb.mesh.quaternion.setFromUnitVectors(_minusZ, _v3);
+      }
 
       const groundY = groundHeightAt(bomb.pos.x, bomb.pos.z);
       if (bomb.pos.y <= groundY + 0.5) {
@@ -4107,6 +4292,35 @@ export class PlaneWarsEngine {
     });
     this.cloudsMesh.rotation.y += dt * 0.004;
 
+    if (this.rainLines?.visible) {
+      const posAttr = this.rainLines.geometry.attributes.position as THREE.BufferAttribute;
+      const arr = this.rainPositions;
+      const camX = this.camera.position.x;
+      const camY = this.camera.position.y;
+      const camZ = this.camera.position.z;
+      this.rainLines.position.set(camX, camY, camZ);
+      const fallY = 78 * dt;
+      const driftX = 11 * dt;
+      for (let i = 0; i < arr.length; i += 6) {
+        arr[i] -= driftX;
+        arr[i + 1] -= fallY;
+        arr[i + 3] -= driftX;
+        arr[i + 4] -= fallY;
+        if (arr[i + 1] < -35) {
+          const rx = (Math.random() - 0.5) * 110;
+          const ry = 35;
+          const rz = (Math.random() - 0.5) * 110;
+          arr[i] = rx;
+          arr[i + 1] = ry;
+          arr[i + 2] = rz;
+          arr[i + 3] = rx - 0.35;
+          arr[i + 4] = ry - 2.6;
+          arr[i + 5] = rz - 0.25;
+        }
+      }
+      posAttr.needsUpdate = true;
+    }
+
     // Continuous procedural jet turbine & afterburner sound
     this.sound.updateEngineSound(
       this.phase === 'playing' && (this.mode !== 'multiplayer' || this.mpAlive),
@@ -4332,7 +4546,12 @@ export class PlaneWarsEngine {
     this.sound.dispose();
 
     this.scene?.traverse((obj) => {
-      if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
+      if (
+        obj instanceof THREE.Mesh ||
+        obj instanceof THREE.InstancedMesh ||
+        obj instanceof THREE.Points ||
+        obj instanceof THREE.LineSegments
+      ) {
         obj.geometry?.dispose();
         if (Array.isArray(obj.material)) {
           obj.material.forEach((m) => m.dispose());
