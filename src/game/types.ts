@@ -1,3 +1,4 @@
+import type { AircraftAbilityKind, AircraftId } from './aircraftCatalog';
 import type { MultiplayerHudState } from './multiplayerTypes';
 
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'victory' | 'gameover';
@@ -6,7 +7,7 @@ export type GameMode = 'normal' | 'f16' | 'multiplayer';
 
 export type ControlMode = 'computer' | 'tablet';
 
-export type AircraftClass = 'f35' | 'a10' | 'su57';
+export type AircraftClass = AircraftId;
 
 export type EnemyKind = 'scout' | 'bomber' | 'stealth' | 'f16' | 'player' | 'tank' | 'aa_gun' | 'carrier';
 
@@ -77,6 +78,11 @@ export interface HudState {
   maxMissileCooldown: number;
   flares: number;
   maxFlares: number;
+  abilityKind: AircraftAbilityKind;
+  abilityName: string;
+  abilityCooldown: number;
+  abilityMaxCooldown: number;
+  abilityActiveTimer: number;
   speedKts: number;
   mach: number;
   supersonic: boolean;
@@ -99,7 +105,7 @@ export interface HudState {
   allies: AllyIndicator[];
   rearmBeacon: { x: number; y: number; inFront: boolean; distance: number } | null;
   playerDamagedFlash: boolean;
-  defeatReason: 'base' | 'player' | null;
+  defeatReason: 'base' | 'player' | 'water' | null;
   kills: number;
   accuracyPct: number;
   multiplayer: MultiplayerHudState | null;

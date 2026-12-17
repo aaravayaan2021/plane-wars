@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  AircraftSpec,
+  DEFAULT_AIRCRAFT_ID,
+  getAircraftSpec,
+} from './aircraftCatalog';
 import { SoundEngine } from './audio';
 import {
   AirbaseRig,
@@ -281,18 +286,26 @@ export class PlaneWarsEngine {
   private readonly maxBaseHp = 1000;
   private playerHp = 900;
   private maxPlayerHp = 900;
-  private aircraftClass: AircraftClass = 'f35';
-  private builtAircraftClass: AircraftClass = 'f35';
+  private aircraftClass: AircraftClass = DEFAULT_AIRCRAFT_ID;
+  private builtAircraftClass: AircraftClass = DEFAULT_AIRCRAFT_ID;
+  private currentSpec: AircraftSpec = getAircraftSpec(DEFAULT_AIRCRAFT_ID);
 
   private bullets = 120;
   private maxBullets = 120;
   private missiles = 6;
   private maxMissiles = 6;
   private missileCooldown = 0;
-  private readonly maxMissileCooldown = 1.0;
+  private maxMissileCooldown = 1.0;
   private flares = 200;
-  private readonly maxFlares = 200;
+  private maxFlares = 200;
   private flareFireTimer = 0;
+
+  private activeTopSpeed = 92;
+  private activeTurnRate = 1.95;
+  private muzzleDamage = 26;
+  private abilityCooldown = 0;
+  private abilityMaxCooldown = 17;
+  private abilityActiveTimer = 0;
 
   private minigunFireTimer = 0;
   private muzzleFlashTimer = 0;
@@ -306,7 +319,7 @@ export class PlaneWarsEngine {
   private leaderRadioTimer = 0;
   private hitFlashTimer = 0;
   private playerDamagedTimer = 0;
-  private defeatReason: 'base' | 'player' | null = null;
+  private defeatReason: 'base' | 'player' | 'water' | null = null;
 
   private shotsFired = 0;
   private shotsHit = 0;
@@ -664,6 +677,8 @@ export class PlaneWarsEngine {
         this.triggerBarrelRoll(1);
       } else if (e.code === 'KeyD') {
         this.triggerBarrelRoll(-1);
+      } else if (e.code === 'KeyE') {
+        this.tryTriggerAbility();
       }
     }
 
@@ -755,6 +770,34 @@ export class PlaneWarsEngine {
     }
   }
 
+  public triggerAbility(): void {
+    if (this.phase === 'playing') {
+      this.tryTriggerAbility();
+      this.emitHud();
+    }
+  }
+
+  public previewAircraft(aircraftClass: AircraftClass): void {
+    this.aircraftClass = aircraftClass;
+    this.currentSpec = getAircraftSpec(aircraftClass);
+    if (aircraftClass !== this.builtAircraftClass) {
+      const prevPos = this.playerRig.root.position.clone();
+      const prevRot = this.playerRig.root.rotation.clone();
+      const oldRoot = this.playerRig.root;
+      oldRoot.remove(this.muzzleLight);
+      this.scene.remove(oldRoot);
+      this.disposeObjectResources(oldRoot);
+      const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+      this.playerRig = buildPlayerJet(maxAniso, this.isSoftwareGl, 'player', aircraftClass);
+      this.playerRig.root.position.copy(prevPos);
+      this.playerRig.root.rotation.copy(prevRot);
+      this.playerRig.root.add(this.muzzleLight);
+      this.scene.add(this.playerRig.root);
+      this.builtAircraftClass = aircraftClass;
+    }
+    this.emitHud();
+  }
+
   public setJoystick(nx: number, ny: number): void {
     const cleanX = Number.isFinite(nx) ? THREE.MathUtils.clamp(nx, -1, 1) : 0;
     const cleanY = Number.isFinite(ny) ? THREE.MathUtils.clamp(ny, -1, 1) : 0;
@@ -772,6 +815,8 @@ export class PlaneWarsEngine {
         this.triggerBarrelRoll(1);
       } else if (code === 'KeyD') {
         this.triggerBarrelRoll(-1);
+      } else if (code === 'KeyE') {
+        this.tryTriggerAbility();
       }
     }
   }
@@ -837,9 +882,7 @@ export class PlaneWarsEngine {
   }
 
   private getWingtipLocalOffset(aircraftClass: AircraftClass): { x: number; y: number; z: number } {
-    if (aircraftClass === 'a10') return { x: 6.02, y: -0.14, z: 0.3 };
-    if (aircraftClass === 'su57') return { x: 5.38, y: -0.01, z: 2.12 };
-    return { x: 4.79, y: -0.01, z: 2.24 };
+    return getAircraftSpec(aircraftClass).wingtipOffset;
   }
 
   private disposeObjectResources(root: THREE.Object3D): void {
@@ -1007,19 +1050,19 @@ export class PlaneWarsEngine {
 
     this.mode = mode;
     this.aircraftClass = aircraftClass;
-    if (aircraftClass === 'a10') {
-      this.maxPlayerHp = 1400;
-      this.maxBullets = 180;
-      this.maxMissiles = 10;
-    } else if (aircraftClass === 'su57') {
-      this.maxPlayerHp = 750;
-      this.maxBullets = 100;
-      this.maxMissiles = 8;
-    } else {
-      this.maxPlayerHp = 900;
-      this.maxBullets = 120;
-      this.maxMissiles = 6;
-    }
+    const spec = getAircraftSpec(aircraftClass);
+    this.currentSpec = spec;
+    this.maxPlayerHp = spec.maxHp;
+    this.maxBullets = spec.maxBullets;
+    this.maxMissiles = spec.maxMissiles;
+    this.maxFlares = spec.maxFlares;
+    this.maxMissileCooldown = spec.missileCooldown;
+    this.activeTopSpeed = spec.topSpeed;
+    this.activeTurnRate = spec.turnRate;
+    this.muzzleDamage = spec.gunDamage;
+    this.abilityMaxCooldown = spec.abilityCooldownSec;
+    this.abilityCooldown = 0;
+    this.abilityActiveTimer = 0;
     this.playerHp = this.maxPlayerHp;
     this.bullets = this.maxBullets;
     this.missiles = this.maxMissiles;
@@ -1458,6 +1501,9 @@ export class PlaneWarsEngine {
         this.reconcileMultiplayerPlayers(msg.players, false);
         this.reconcileMultiplayerMissiles(msg.missiles);
         if (msg.selfAmmo) {
+          if (typeof msg.selfAmmo.hp === 'number') {
+            this.playerHp = msg.selfAmmo.hp;
+          }
           this.bullets = msg.selfAmmo.bullets;
           this.missiles = msg.selfAmmo.missiles;
           this.missileCooldown = msg.selfAmmo.missileCooldown;
@@ -1522,8 +1568,12 @@ export class PlaneWarsEngine {
         break;
       }
       case 'kill_event': {
-        const wLabel = msg.weapon === 'missile' ? 'AIM-9X' : '25mm';
-        this.killFeed = `${msg.killerName} shot down ${msg.victimName} (${wLabel})`;
+        if (msg.weapon === 'crash') {
+          this.killFeed = `${msg.victimName} crashed into the ocean`;
+        } else {
+          const wLabel = msg.weapon === 'missile' ? 'AIM-9X' : '25mm';
+          this.killFeed = `${msg.killerName} shot down ${msg.victimName} (${wLabel})`;
+        }
         this.killFeedTimer = 3.0;
         if (msg.victimId === this.mpSelfId) {
           this.mpAlive = false;
@@ -1638,6 +1688,9 @@ export class PlaneWarsEngine {
         : 0.85;
       rp.rig.afterburnerL.scale.set(1, burnerScale, 1);
       rp.rig.afterburnerR.scale.set(1, burnerScale, 1);
+      if (rp.rig.propeller) {
+        rp.rig.propeller.rotation.z += dt * 42;
+      }
 
       if (rp.mach >= 0.92) {
         const vaporStrength = rp.mach >= 1.0 ? 0.78 : 0.42;
@@ -2011,8 +2064,12 @@ export class PlaneWarsEngine {
 
   private tryFireMinigun(): void {
     if (this.mode === 'multiplayer' && !this.mpAlive) return;
-    if (this.bullets <= 0) return;
-    this.bullets--;
+    const rapidActive =
+      this.abilityActiveTimer > 0 && this.currentSpec.abilityKind === 'rapid_cannon';
+    if (!rapidActive && this.bullets <= 0) return;
+    if (!rapidActive) {
+      this.bullets--;
+    }
     this.shotsFired++;
     this.muzzleFlashTimer = 0.055;
     this.sound.playMinigunShot();
@@ -2064,6 +2121,7 @@ export class PlaneWarsEngine {
     mesh.quaternion.setFromUnitVectors(_minusZ, _v2);
     this.scene.add(mesh);
 
+    const dmg = rapidActive ? Math.round(this.muzzleDamage * 1.35) : this.muzzleDamage;
     this.bulletPool.push({
       mesh,
       pos: _v1.clone(),
@@ -2071,7 +2129,7 @@ export class PlaneWarsEngine {
       life: 0.95,
       fromEnemy: false,
       byPlayer: true,
-      damage: 26,
+      damage: dmg,
       visualOnly: this.mode === 'multiplayer',
     });
   }
@@ -2198,6 +2256,217 @@ export class PlaneWarsEngine {
         type: 'deploy_flare',
         flares: netFlares,
       });
+    }
+  }
+
+  private tryTriggerAbility(): void {
+    if (this.phase !== 'playing') return;
+    if (this.mode === 'multiplayer' && !this.mpAlive) return;
+    if (this.abilityCooldown > 0) return;
+
+    const spec = this.currentSpec;
+    this.abilityCooldown = spec.abilityCooldownSec;
+    this.abilityMaxCooldown = spec.abilityCooldownSec;
+    this.abilityActiveTimer = spec.abilityDurationSec;
+
+    if (spec.abilityKind === 'afterburner_surge') {
+      this.sound.playSonicBoom();
+      this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.35);
+      this.rearmNotice = `${spec.abilityName} Active`;
+      this.rearmNoticeTimer = 2.2;
+      if (this.mode === 'multiplayer') {
+        this.sendNet({ type: 'use_ability' });
+      }
+      return;
+    }
+
+    if (spec.abilityKind === 'stealth_cloak') {
+      this.sound.playFlarePop();
+      for (const m of this.activeMissiles) {
+        if (m.fromEnemy && m.enemyTargetKind === 'player') {
+          m.locked = false;
+        }
+      }
+      this.rearmNotice = `${spec.abilityName} Active · Locks Broken & 50% Armor`;
+      this.rearmNoticeTimer = 2.4;
+      if (this.mode === 'multiplayer') {
+        this.sendNet({ type: 'use_ability' });
+      }
+      return;
+    }
+
+    if (spec.abilityKind === 'rapid_cannon') {
+      this.sound.playResupply();
+      this.rearmNotice = `${spec.abilityName} Active · 2x Fire Rate`;
+      this.rearmNoticeTimer = 2.2;
+      if (this.mode === 'multiplayer') {
+        this.sendNet({ type: 'use_ability' });
+      }
+      return;
+    }
+
+    if (spec.abilityKind === 'airframe_repair') {
+      this.sound.playResupply();
+      const heal = Math.round(this.maxPlayerHp * 0.28);
+      this.playerHp = Math.min(this.maxPlayerHp, this.playerHp + heal);
+      this.bullets = Math.min(this.maxBullets, this.bullets + 30);
+      this.missiles = Math.min(this.maxMissiles, this.missiles + 1);
+      this.syncWingMissiles();
+      this.rearmNotice = `${spec.abilityName} · +${heal} HP · +30 Rounds · +1 Missile`;
+      this.rearmNoticeTimer = 2.4;
+      if (this.mode === 'multiplayer') {
+        this.sendNet({ type: 'use_ability' });
+      }
+      return;
+    }
+
+    if (spec.abilityKind === 'flare_storm') {
+      this.sound.playFlarePop();
+      this.flares = Math.min(this.maxFlares, this.flares + 30);
+      this.getPlayerQuaternion(_quat);
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        _v1.set(Math.cos(ang) * 1.6, -0.35, 2.1).applyQuaternion(_quat).add(this.playerPos);
+        _v2.set(Math.cos(ang) * 20, -3 - (i % 3) * 2, Math.sin(ang) * 20);
+        const mesh = new THREE.Mesh(this.flareGeo, this.flareMat);
+        mesh.position.copy(_v1);
+        this.scene.add(mesh);
+        this.activeFlares.push({
+          mesh,
+          pos: _v1.clone(),
+          vel: _v2.clone(),
+          life: 3.1,
+          smokeTimer: 0,
+        });
+        this.spawnSmokeTrail(_v1, 0xfef08a, 1.8);
+      }
+      this.rearmNotice = `${spec.abilityName} · 8 Flares Deployed (+30 Stored)`;
+      this.rearmNoticeTimer = 2.2;
+      if (this.mode === 'multiplayer') {
+        this.sendNet({ type: 'use_ability' });
+      }
+      return;
+    }
+
+    if (spec.abilityKind === 'missile_salvo') {
+      this.sound.playMissileLaunch();
+      this.getPlayerQuaternion(_quat);
+      _forward.copy(_minusZ).applyQuaternion(_quat).normalize();
+      _v1.set(0, -0.5, -0.6).applyQuaternion(_quat).add(this.playerPos);
+
+      if (this.mode === 'multiplayer') {
+        this.sendNet({
+          type: 'use_ability',
+          ox: _v1.x,
+          oy: _v1.y,
+          oz: _v1.z,
+          dx: _forward.x,
+          dy: _forward.y,
+          dz: _forward.z,
+          targetId: this.lockedRemotePlayerId,
+        });
+      } else {
+        const sortedForwardTargets = this.enemies
+          .map((e) => {
+            _v2.copy(e.pos).sub(this.playerPos);
+            const dist = _v2.length();
+            const dot = dist > 0.01 ? _v2.divideScalar(dist).dot(_forward) : 1;
+            return { enemy: e, dist, dot };
+          })
+          .filter((entry) => entry.dist < 560 && entry.dot > 0.45)
+          .sort((a, b) => a.dist - b.dist);
+
+        const spreads = [-0.14, 0, 0.14];
+        spreads.forEach((spreadYaw, idx) => {
+          const { root, flame } = buildMissileProjectile();
+          const spawnPos = _v1.clone();
+          spawnPos.x += Math.cos(this.playerHeading) * (idx - 1) * 1.4;
+          spawnPos.z -= Math.sin(this.playerHeading) * (idx - 1) * 1.4;
+          root.position.copy(spawnPos);
+
+          const chosenTarget =
+            idx === 1 && this.lockedTargetId !== null
+              ? this.lockedTargetId
+              : sortedForwardTargets[idx % Math.max(1, sortedForwardTargets.length)]?.enemy.id ??
+                this.lockedTargetId;
+
+          const launchDir = _forward.clone().applyAxisAngle(
+            new THREE.Vector3(0, 1, 0),
+            spreadYaw,
+          );
+          root.quaternion.setFromUnitVectors(_minusZ, launchDir);
+          this.scene.add(root);
+
+          this.activeMissiles.push({
+            mesh: root,
+            flame,
+            pos: spawnPos,
+            vel: launchDir.multiplyScalar(155),
+            targetId: chosenTarget,
+            locked: chosenTarget !== null,
+            byPlayer: true,
+            fromEnemy: false,
+            life: 5.5,
+            speed: 175,
+          });
+        });
+      }
+      this.rearmNotice = `${spec.abilityName} · 3-Missile Barrage Launched`;
+      this.rearmNoticeTimer = 2.2;
+    }
+  }
+
+  private spawnWaterSplash(pos: THREE.Vector3): void {
+    const sprayCount = this.isSoftwareGl ? 7 : 14;
+    for (let i = 0; i < sprayCount; i++) {
+      const startScale = 2.0 + Math.random() * 2.4;
+      const sprite = this.acquireParticleSprite(
+        pos,
+        i % 2 === 0 ? 0xf8fafc : 0x7dd3fc,
+        0.9,
+        startScale,
+      );
+      if (!sprite) break;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 8 + Math.random() * 18;
+      this.particles.push({
+        sprite,
+        vel: new THREE.Vector3(
+          Math.cos(ang) * spd,
+          14 + Math.random() * 22,
+          Math.sin(ang) * spd,
+        ),
+        life: 0,
+        maxLife: 0.55 + Math.random() * 0.4,
+        startScale,
+        endScale: startScale * 2.8,
+      });
+    }
+  }
+
+  private handlePlayerWaterCrash(): void {
+    if (this.phase !== 'playing') return;
+    _v1.set(this.playerPos.x, 0.6, this.playerPos.z);
+    this.spawnExplosion(_v1, 2.2);
+    this.spawnWaterSplash(_v1);
+    this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.85);
+    this.muzzleLight.intensity = 0;
+
+    if (this.mode === 'multiplayer') {
+      if (!this.mpAlive) return;
+      this.mpAlive = false;
+      this.playerHp = 0;
+      this.mpRespawnInSec = 3.5;
+      this.playerRig.root.visible = false;
+      this.killFeed = `${this.mpCallsign} crashed into the ocean`;
+      this.killFeedTimer = 3.0;
+      this.sendNet({ type: 'water_crash' });
+      this.emitHud();
+    } else {
+      this.playerHp = 0;
+      this.defeatReason = 'water';
+      this.phase = 'gameover';
+      this.emitHud();
     }
   }
 
@@ -2453,6 +2722,20 @@ export class PlaneWarsEngine {
     }
     this.playerRig.root.visible = true;
 
+    if (this.abilityCooldown > 0) {
+      this.abilityCooldown = Math.max(0, this.abilityCooldown - dt);
+    }
+    if (this.abilityActiveTimer > 0) {
+      this.abilityActiveTimer = Math.max(0, this.abilityActiveTimer - dt);
+    }
+    if (this.playerRig.propeller) {
+      this.playerRig.propeller.rotation.z += dt * 45;
+    }
+
+    const surgeActive =
+      this.abilityActiveTimer > 0 &&
+      this.currentSpec.abilityKind === 'afterburner_surge';
+
     const up = Boolean(this.keys['ArrowUp']);
     const down = Boolean(this.keys['ArrowDown']);
     const left = Boolean(this.keys['ArrowLeft']);
@@ -2463,7 +2746,8 @@ export class PlaneWarsEngine {
     // Steering Left / Right (yaw + banking roll; computer keys unchanged, tablet stick analog)
     const keyTurn = (left ? 1 : 0) - (right ? 1 : 0);
     const turnInput = keyTurn !== 0 ? keyTurn : this.joyTurn;
-    this.playerHeading += turnInput * 1.95 * dt;
+    const effectiveTurnRate = this.activeTurnRate * (surgeActive ? 1.38 : 1);
+    this.playerHeading += turnInput * effectiveTurnRate * dt;
     const targetBankRoll = turnInput * 0.68;
     this.playerBankRoll = THREE.MathUtils.damp(
       this.playerBankRoll,
@@ -2525,14 +2809,15 @@ export class PlaneWarsEngine {
     // Forwards (ArrowUp / Stick Up) / Back (ArrowDown / Stick Down)
     const keyThrust = (up ? 1 : 0) - (down ? 1 : 0);
     const thrustInput = keyThrust !== 0 ? keyThrust : this.joyThrust;
-    const isAfterburner = thrustInput > 0.25;
-    const isAirbrake = thrustInput < -0.25;
-    let targetSpeed = 24; // Smooth combat cruise when idle
+    const isAfterburner = thrustInput > 0.25 || surgeActive;
+    const isAirbrake = thrustInput < -0.25 && !surgeActive;
+    const maxSpeed = this.activeTopSpeed * (surgeActive ? 1.25 : 1);
+    let targetSpeed = surgeActive ? maxSpeed : 24; // Smooth combat cruise when idle
     let targetPitch = 0;
     if (thrustInput > 0.08) {
-      targetSpeed = 24 + (92 - 24) * thrustInput;
+      targetSpeed = 24 + (maxSpeed - 24) * thrustInput;
       targetPitch = -0.05 * thrustInput;
-    } else if (thrustInput < -0.08) {
+    } else if (thrustInput < -0.08 && !surgeActive) {
       targetSpeed = 24 + (-30 - 24) * Math.abs(thrustInput);
       targetPitch = 0.06 * Math.abs(thrustInput);
     }
@@ -2554,7 +2839,9 @@ export class PlaneWarsEngine {
       this.playerAltitude += vertInput * 28 * dt;
       targetPitch += vertInput * 0.22;
     }
-    const minGroundClearance = groundHeightAt(this.playerPos.x, this.playerPos.z) + 2.2;
+    const groundH = groundHeightAt(this.playerPos.x, this.playerPos.z);
+    const overWater = groundH < -0.2;
+    const minGroundClearance = overWater ? 0 : groundH + 2.2;
     this.playerAltitude = THREE.MathUtils.clamp(
       this.playerAltitude,
       minGroundClearance,
@@ -2579,6 +2866,13 @@ export class PlaneWarsEngine {
       minGroundClearance,
       this.playerBaseY + barrelVertical,
     );
+
+    // Water Crash Explosion when plunging into ocean water
+    const postMoveGroundH = groundHeightAt(this.playerPos.x, this.playerPos.z);
+    if (postMoveGroundH < -0.2 && this.playerPos.y <= 1.25) {
+      this.handlePlayerWaterCrash();
+      return;
+    }
 
     // Constrain to Island combat airspace (soft bank back if beyond 760m)
     const distFromCenter = Math.hypot(this.playerPos.x, this.playerPos.z);
@@ -2665,14 +2959,16 @@ export class PlaneWarsEngine {
       this.playerRig.vaporCone.visible = false;
     }
 
-    // Minigun firing (Space — ZERO cooldown, 22 rounds/sec!)
+    // Minigun firing (Space — ZERO cooldown, 22 rounds/sec, 41 rounds/sec during rapid_cannon!)
+    const rapidActive =
+      this.abilityActiveTimer > 0 && this.currentSpec.abilityKind === 'rapid_cannon';
     if (this.keys['Space']) {
       this.minigunFireTimer -= dt;
       if (this.minigunFireTimer <= 0) {
         this.tryFireMinigun();
-        this.minigunFireTimer = 0.045;
+        this.minigunFireTimer = rapidActive ? 0.024 : 0.045;
       }
-      this.playerRig.minigunBarrels.rotation.z += dt * 38;
+      this.playerRig.minigunBarrels.rotation.z += dt * (rapidActive ? 62 : 38);
     } else {
       this.minigunFireTimer = 0;
     }
@@ -3777,7 +4073,11 @@ export class PlaneWarsEngine {
   }
 
   private damagePlayer(dmg: number): void {
-    this.playerHp = Math.max(0, this.playerHp - dmg);
+    const cloakActive =
+      this.abilityActiveTimer > 0 &&
+      this.currentSpec.abilityKind === 'stealth_cloak';
+    const effectiveDmg = cloakActive ? Math.max(1, Math.round(dmg * 0.5)) : dmg;
+    this.playerHp = Math.max(0, this.playerHp - effectiveDmg);
     this.playerDamagedTimer = 0.38;
     this.hitFlashTimer = 0.3;
     this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.55);
@@ -4240,6 +4540,11 @@ export class PlaneWarsEngine {
       defeatReason: this.defeatReason,
       kills: this.kills,
       accuracyPct,
+      abilityKind: this.currentSpec.abilityKind,
+      abilityName: this.currentSpec.abilityName,
+      abilityCooldown: Number(this.abilityCooldown.toFixed(1)),
+      abilityMaxCooldown: this.abilityMaxCooldown,
+      abilityActiveTimer: Number(this.abilityActiveTimer.toFixed(1)),
       multiplayer:
         this.mode === 'multiplayer'
           ? {
@@ -4453,6 +4758,9 @@ export class PlaneWarsEngine {
         Math.cos(t) * 85,
       );
       this.playerRig.root.rotation.set(0, t + Math.PI / 2, -0.35, 'YXZ');
+      if (this.playerRig.propeller) {
+        this.playerRig.propeller.rotation.z += dt * 42;
+      }
     }
 
     this.updateCamera(dt);

@@ -127,6 +127,19 @@ export type ClientToServerMsg =
       flares: FlareSpawnPayload[];
     }
   | {
+      type: 'water_crash';
+    }
+  | {
+      type: 'use_ability';
+      ox?: number;
+      oy?: number;
+      oz?: number;
+      dx?: number;
+      dy?: number;
+      dz?: number;
+      targetId?: string | null;
+    }
+  | {
       type: 'ping';
       t: number;
     };
@@ -151,6 +164,7 @@ export type ServerToClientMsg =
       players: PlayerNetSnapshot[];
       missiles: MissileNetSnapshot[];
       selfAmmo?: {
+        hp?: number;
         bullets: number;
         missiles: number;
         missileCooldown: number;
@@ -200,7 +214,7 @@ export type ServerToClientMsg =
       killerName: string;
       victimId: string;
       victimName: string;
-      weapon: 'gun' | 'missile';
+      weapon: 'gun' | 'missile' | 'crash';
     }
   | {
       type: 'rearmed';

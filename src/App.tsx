@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TacticalHud } from './components/TacticalHud';
+import { DEFAULT_AIRCRAFT_ID, getAircraftSpec } from './game/aircraftCatalog';
 import { PlaneWarsEngine } from './game/PlaneWarsEngine';
 import { AircraftClass, ControlMode, GameMode, HudState } from './game/types';
 import { PokiSdkHelper } from './game/pokiSdk';
@@ -23,10 +24,12 @@ function detectInitialControlMode(): ControlMode {
   return 'computer';
 }
 
+const DEFAULT_SPEC = getAircraftSpec(DEFAULT_AIRCRAFT_ID);
+
 const INITIAL_HUD: HudState = {
   phase: 'menu',
   mode: 'normal',
-  aircraftClass: 'f35',
+  aircraftClass: DEFAULT_AIRCRAFT_ID,
   environment: 'day',
   score: 0,
   highScore: 0,
@@ -35,16 +38,16 @@ const INITIAL_HUD: HudState = {
   waveBanner: null,
   baseHp: 1000,
   maxBaseHp: 1000,
-  playerHp: 900,
-  maxPlayerHp: 900,
-  bullets: 120,
-  maxBullets: 120,
-  missiles: 6,
-  maxMissiles: 6,
+  playerHp: DEFAULT_SPEC.maxHp,
+  maxPlayerHp: DEFAULT_SPEC.maxHp,
+  bullets: DEFAULT_SPEC.maxBullets,
+  maxBullets: DEFAULT_SPEC.maxBullets,
+  missiles: DEFAULT_SPEC.maxMissiles,
+  maxMissiles: DEFAULT_SPEC.maxMissiles,
   missileCooldown: 0,
-  maxMissileCooldown: 1.0,
-  flares: 200,
-  maxFlares: 200,
+  maxMissileCooldown: DEFAULT_SPEC.missileCooldown,
+  flares: DEFAULT_SPEC.maxFlares,
+  maxFlares: DEFAULT_SPEC.maxFlares,
   speedKts: 0,
   mach: 0,
   supersonic: false,
@@ -70,6 +73,11 @@ const INITIAL_HUD: HudState = {
   defeatReason: null,
   kills: 0,
   accuracyPct: 0,
+  abilityKind: DEFAULT_SPEC.abilityKind,
+  abilityName: DEFAULT_SPEC.abilityName,
+  abilityCooldown: 0,
+  abilityMaxCooldown: DEFAULT_SPEC.abilityCooldownSec,
+  abilityActiveTimer: 0,
   multiplayer: null,
 };
 
@@ -173,6 +181,14 @@ export default function App() {
     engineRef.current?.triggerMissile();
   }, []);
 
+  const handleTriggerAbility = useCallback(() => {
+    engineRef.current?.triggerAbility();
+  }, []);
+
+  const handlePreviewAircraft = useCallback((aircraftClass: AircraftClass) => {
+    engineRef.current?.previewAircraft(aircraftClass);
+  }, []);
+
   const handleVirtualKey = useCallback((code: string, pressed: boolean) => {
     engineRef.current?.setVirtualKey(code, pressed);
   }, []);
@@ -204,6 +220,8 @@ export default function App() {
         onTogglePause={handleTogglePause}
         onToggleCockpit={handleToggleCockpit}
         onTriggerMissile={handleTriggerMissile}
+        onTriggerAbility={handleTriggerAbility}
+        onPreviewAircraft={handlePreviewAircraft}
         onVirtualKey={handleVirtualKey}
         onJoystick={handleJoystick}
       />

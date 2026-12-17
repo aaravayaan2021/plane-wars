@@ -4,16 +4,24 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
+  CloudLightning,
   Copy,
   Crosshair,
   Flame,
   Monitor,
+  Moon,
   Pause,
+  Plane,
   Play,
   RotateCcw,
   RotateCw,
   Shield,
+  Sparkles,
+  Sun,
+  Sunrise,
   Tablet,
   Trophy,
   Users,
@@ -21,8 +29,16 @@ import {
   VolumeX,
   Wifi,
   WifiOff,
+  Wrench,
+  X,
   Zap,
 } from 'lucide-react';
+import {
+  AircraftRegion,
+  DEFAULT_AIRCRAFT_ID,
+  WORLD_AIRCRAFT,
+  getAircraftSpec,
+} from '../game/aircraftCatalog';
 import { AircraftClass, ControlMode, GameMode, HudState } from '../game/types';
 
 interface TacticalHudProps {
@@ -43,6 +59,8 @@ interface TacticalHudProps {
   onTogglePause: () => void;
   onToggleCockpit: () => void;
   onTriggerMissile: () => void;
+  onTriggerAbility: () => void;
+  onPreviewAircraft: (aircraftClass: AircraftClass) => void;
   onVirtualKey: (code: string, pressed: boolean) => void;
   onJoystick: (nx: number, ny: number) => void;
 }
@@ -140,6 +158,7 @@ interface TabletFlightControlsProps {
   onJoystick: (nx: number, ny: number) => void;
   onVirtualKey: (code: string, pressed: boolean) => void;
   onTriggerMissile: () => void;
+  onTriggerAbility: () => void;
 }
 
 const TabletFlightControls: React.FC<TabletFlightControlsProps> = ({
@@ -148,6 +167,7 @@ const TabletFlightControls: React.FC<TabletFlightControlsProps> = ({
   onJoystick,
   onVirtualKey,
   onTriggerMissile,
+  onTriggerAbility,
 }) => {
   const padRef = useRef<HTMLDivElement | null>(null);
   const joyPointerId = useRef<number | null>(null);
@@ -271,15 +291,15 @@ const TabletFlightControls: React.FC<TabletFlightControlsProps> = ({
         </div>
       </div>
 
-      {/* Right Cluster: 2 Barrel Roll Buttons + Flare + Missile + Gun */}
+      {/* Right Cluster: 2 Barrel Roll Buttons + Ability + Flare + Missile + Gun */}
       <div className="pointer-events-auto flex flex-col items-end gap-2.5">
-        {/* Top Row: Roll Left, Roll Right, Flare */}
+        {/* Top Row: Roll Left, Roll Right, Ability, Flare */}
         <div className="flex items-center gap-2">
           <TabletHoldButton
             keyCode="KeyA"
             onVirtualKey={onVirtualKey}
             ariaLabel="Barrel Roll Left"
-            className="flex min-h-[54px] min-w-[68px] flex-col items-center justify-center rounded-xl border border-sky-400/60 bg-slate-950/88 px-3 py-1.5 text-sky-200 shadow-lg transition-transform"
+            className="flex min-h-[54px] min-w-[64px] flex-col items-center justify-center rounded-xl border border-sky-400/60 bg-slate-950/88 px-2.5 py-1.5 text-sky-200 shadow-lg transition-transform"
           >
             <RotateCcw className="h-4 w-4 text-sky-300" />
             <span className="mt-0.5 text-[10px] font-bold tracking-wide">ROLL L</span>
@@ -289,18 +309,45 @@ const TabletFlightControls: React.FC<TabletFlightControlsProps> = ({
             keyCode="KeyD"
             onVirtualKey={onVirtualKey}
             ariaLabel="Barrel Roll Right"
-            className="flex min-h-[54px] min-w-[68px] flex-col items-center justify-center rounded-xl border border-sky-400/60 bg-slate-950/88 px-3 py-1.5 text-sky-200 shadow-lg transition-transform"
+            className="flex min-h-[54px] min-w-[64px] flex-col items-center justify-center rounded-xl border border-sky-400/60 bg-slate-950/88 px-2.5 py-1.5 text-sky-200 shadow-lg transition-transform"
           >
             <RotateCw className="h-4 w-4 text-sky-300" />
             <span className="mt-0.5 text-[10px] font-bold tracking-wide">ROLL R</span>
           </TabletHoldButton>
+
+          <button
+            type="button"
+            aria-label="Special Ability"
+            disabled={hud.abilityCooldown > 0}
+            onContextMenu={(e) => e.preventDefault()}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              if (hud.abilityCooldown <= 0) onTriggerAbility();
+            }}
+            className={`flex min-h-[54px] min-w-[74px] touch-none select-none flex-col items-center justify-center rounded-xl border px-2.5 py-1.5 shadow-lg transition-transform active:scale-95 ${
+              hud.abilityActiveTimer > 0
+                ? 'border-emerald-400 bg-emerald-950/90 text-emerald-200'
+                : hud.abilityCooldown <= 0
+                  ? 'border-cyan-400/80 bg-cyan-950/88 text-cyan-100'
+                  : 'border-white/10 bg-slate-950/75 text-slate-400'
+            }`}
+          >
+            <Sparkles className="h-4 w-4" />
+            <span className="mt-0.5 font-mono-tabular text-[10px] font-bold">
+              {hud.abilityActiveTimer > 0
+                ? `${hud.abilityActiveTimer.toFixed(1)}s`
+                : hud.abilityCooldown <= 0
+                  ? 'ABILITY'
+                  : `${hud.abilityCooldown.toFixed(0)}s`}
+            </span>
+          </button>
 
           <TabletHoldButton
             keyCode="KeyO"
             onVirtualKey={onVirtualKey}
             disabled={hud.flares === 0}
             ariaLabel="Deploy Flares"
-            className={`flex min-h-[54px] min-w-[70px] flex-col items-center justify-center rounded-xl border px-3 py-1.5 shadow-lg transition-transform ${
+            className={`flex min-h-[54px] min-w-[68px] flex-col items-center justify-center rounded-xl border px-2.5 py-1.5 shadow-lg transition-transform ${
               hud.flares > 0
                 ? 'border-orange-400/75 bg-orange-950/85 text-orange-200'
                 : 'border-white/10 bg-slate-950/70 text-slate-500'
@@ -381,13 +428,18 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
   onTogglePause,
   onToggleCockpit,
   onTriggerMissile,
+  onTriggerAbility,
+  onPreviewAircraft,
   onVirtualKey,
   onJoystick,
 }) => {
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [controlsCollapsed, setControlsCollapsed] = useState(false);
+  const [garageOpen, setGarageOpen] = useState(false);
+  const [garageRegion, setGarageRegion] = useState<'All' | AircraftRegion>('All');
   const [enemyBoxCollapsed, setEnemyBoxCollapsed] = useState(false);
   const [hudThemeIdx, setHudThemeIdx] = useState(0);
-  const [selectedAircraft, setSelectedAircraft] = useState<AircraftClass>('f35');
+  const [selectedAircraft, setSelectedAircraft] = useState<AircraftClass>(DEFAULT_AIRCRAFT_ID);
   const [selectedEnvironment, setSelectedEnvironment] = useState<'day' | 'sunset' | 'night' | 'storm'>('day');
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [callsign, setCallsign] = useState(() => {
@@ -464,6 +516,13 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
     0,
     Math.min(100, Math.round(((hud.maxMissileCooldown - hud.missileCooldown) / hud.maxMissileCooldown) * 100)),
   );
+
+  const selectedSpec = getAircraftSpec(selectedAircraft);
+  const activeSpec = getAircraftSpec(hud.aircraftClass);
+  const garageFilteredAircraft =
+    garageRegion === 'All'
+      ? WORLD_AIRCRAFT
+      : WORLD_AIRCRAFT.filter((ac) => ac.region === garageRegion);
 
   const { vw, vh } = viewport;
 
@@ -902,10 +961,10 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
 
       {/* TOP BAR: Base Integrity & Wave (Left) | Alerts (Center) | Island Radar & Audio/Pause (Right) */}
       <div className="flex items-start justify-between gap-4 p-4 sm:p-5">
-        {/* Top-Left Status Cluster + Enemy Locator Box */}
+        {/* Top-Left Status Cluster + Enemy Locator Box (Arranged side-by-side so Middle Left Controls remain unobstructed) */}
         {hud.phase !== 'menu' ? (
-          <div className="pointer-events-auto flex flex-col gap-2.5">
-            <div className="min-w-[260px] rounded-lg border border-white/15 bg-slate-950/82 px-4 py-3 text-slate-100">
+          <div className="pointer-events-auto flex flex-col gap-2.5 sm:flex-row sm:items-start">
+            <div className="w-[254px] rounded-lg border border-white/15 bg-slate-950/84 px-3.5 py-3 text-slate-100">
               {hud.mode === 'multiplayer' && hud.multiplayer ? (
                 <>
                   <div className="flex items-center justify-between gap-3">
@@ -1091,6 +1150,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
               </div>
             </div>
 
+            <div className="flex flex-col gap-2.5">
             {/* Live Pilots Scoreboard (Multiplayer) OR Enemy Locator Box (Singleplayer) */}
             {hud.phase === 'playing' && hud.mode === 'multiplayer' && hud.multiplayer ? (
               <div className="w-[260px] rounded-lg border border-white/15 bg-slate-950/84 px-3.5 py-2.5 text-slate-100">
@@ -1142,11 +1202,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                                 {p.name} {p.isSelf ? '(You)' : ''}
                               </span>
                               <span className="shrink-0 rounded border border-white/15 bg-slate-800/90 px-1 py-0.5 font-mono-tabular text-[9px] font-bold uppercase text-cyan-300">
-                                {p.aircraftClass === 'a10'
-                                  ? 'A-10'
-                                  : p.aircraftClass === 'su57'
-                                    ? 'Su-57'
-                                    : 'F-35'}
+                                {getAircraftSpec(p.aircraftClass).shortName}
                               </span>
                             </div>
                             <span className="font-mono-tabular shrink-0 text-[11px] text-slate-300">
@@ -1275,9 +1331,9 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
               </div>
             ) : null}
 
-            {/* Allied Wingmen Status Box */}
+            {/* Enemy Locator + Wingmen Stacked in Column 2 to Keep Middle Left Clear */}
             {hud.phase === 'playing' && hud.allies.length > 0 && (
-              <div className="w-[260px] rounded-lg border border-white/15 bg-slate-950/84 px-3.5 py-2.5 text-slate-100">
+              <div className="w-[244px] rounded-lg border border-white/15 bg-slate-950/84 px-3.5 py-2.5 text-slate-100">
                 <div className="flex items-center justify-between">
                   <span className="font-display text-xs font-bold tracking-wide text-sky-400">
                     Wingmen ({hud.allies.length})
@@ -1338,6 +1394,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                 </div>
               </div>
             )}
+            </div>
           </div>
         ) : (
           <div className="rounded-lg border border-white/15 bg-slate-950/82 px-4 py-2.5">
@@ -1532,6 +1589,174 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
         </div>
       </div>
 
+      {/* MIDDLE-LEFT CONTROLS & SPECIAL ABILITY PANEL */}
+      {(hud.phase === 'playing' || hud.phase === 'paused') && (
+        <div className="pointer-events-auto fixed left-4 top-1/2 z-20 -translate-y-1/2">
+          {controlsCollapsed ? (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setControlsCollapsed(false);
+              }}
+              className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-slate-950/88 px-3 py-2 text-xs font-bold text-slate-200 shadow-xl hover:bg-slate-900"
+            >
+              <span>Controls</span>
+              <ChevronRight className="h-3.5 w-3.5 text-sky-400" />
+            </button>
+          ) : (
+            <div className="w-[214px] rounded-xl border border-white/15 bg-slate-950/88 p-2.5 text-slate-100 shadow-xl">
+              <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Plane className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                  <span className="font-display text-xs font-bold tracking-wide text-slate-100">
+                    Controls
+                  </span>
+                  <span className="truncate rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold text-cyan-300">
+                    {activeSpec.shortName}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setControlsCollapsed(true);
+                  }}
+                  aria-label="Hide controls"
+                  className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {controlMode === 'computer' ? (
+                <div className="mt-2 space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">Move / Boost</span>
+                    <span className="font-mono-tabular font-semibold text-slate-100">
+                      ↑ ↓ ← →
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">Barrel Roll</span>
+                    <span className="font-mono-tabular font-semibold text-sky-300">
+                      A / D
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">Climb / Dive</span>
+                    <span className="font-mono-tabular font-semibold text-slate-200">
+                      P / L
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">Minigun</span>
+                    <span className="font-mono-tabular font-semibold text-amber-300">
+                      Space
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">Missile</span>
+                    <span className="font-mono-tabular font-semibold text-red-400">
+                      Enter
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">Flares</span>
+                    <span className="font-mono-tabular font-semibold text-orange-300">
+                      O
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">Ability</span>
+                    <span className="font-mono-tabular font-semibold text-cyan-300">
+                      E
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">Look Back / View</span>
+                    <span className="font-mono-tabular font-semibold text-slate-300">
+                      K / 4
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-2 space-y-1 text-[11px] text-slate-300">
+                  <div>Left Stick: Turn, Boost, Brake</div>
+                  <div>Climb / Dive: Altitude Buttons</div>
+                  <div>Right: Roll L/R, Flare, Ability</div>
+                  <div>Fire: Gun Hold &amp; Missile Tap</div>
+                </div>
+              )}
+
+              {/* Active Aircraft Special Ability [E] Button */}
+              <div className="mt-2.5 border-t border-white/10 pt-2">
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onTriggerAbility();
+                  }}
+                  disabled={hud.phase !== 'playing' || hud.abilityCooldown > 0}
+                  className={`w-full rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                    hud.abilityActiveTimer > 0
+                      ? 'border-emerald-400 bg-emerald-950/80 text-emerald-200'
+                      : hud.abilityCooldown <= 0
+                        ? 'border-cyan-400/75 bg-cyan-950/75 text-cyan-100 hover:bg-cyan-900/75'
+                        : 'border-white/10 bg-slate-900/80 text-slate-400'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-bold">
+                    <span className="flex items-center gap-1 truncate">
+                      <Sparkles className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{hud.abilityName}</span>
+                    </span>
+                    <span className="font-mono-tabular shrink-0 text-[10px]">
+                      {hud.abilityActiveTimer > 0
+                        ? `${hud.abilityActiveTimer.toFixed(1)}s`
+                        : hud.abilityCooldown <= 0
+                          ? '[E]'
+                          : `${hud.abilityCooldown.toFixed(0)}s`}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full transition-all ${
+                        hud.abilityActiveTimer > 0
+                          ? 'bg-emerald-400'
+                          : hud.abilityCooldown <= 0
+                            ? 'bg-cyan-400'
+                            : 'bg-slate-500'
+                      }`}
+                      style={{
+                        width: `${
+                          hud.abilityCooldown <= 0
+                            ? 100
+                            : Math.max(
+                                0,
+                                Math.min(
+                                  100,
+                                  Math.round(
+                                    ((hud.abilityMaxCooldown - hud.abilityCooldown) /
+                                      Math.max(1, hud.abilityMaxCooldown)) *
+                                      100,
+                                  ),
+                                ),
+                              )
+                        }%`,
+                      }}
+                    />
+                  </div>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* CENTER OVERLAYS: Title Menu, Pause, Victory, Game Over */}
       {hud.phase === 'menu' && (
         <div className="pointer-events-auto mx-auto my-auto w-[min(580px,92vw)] max-h-[calc(100vh-110px)] overflow-y-auto rounded-xl border border-white/15 bg-slate-950/92 p-5 text-slate-100 shadow-2xl">
@@ -1624,9 +1849,9 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                 </div>
               </div>
               <div>
-                <div className="font-semibold text-red-400">Enter / O</div>
+                <div className="font-semibold text-red-400">Enter · O · E</div>
                 <div className="mt-0.5 text-slate-400">
-                  Missiles · Flares (200)
+                  Missiles · Flares · Ability
                 </div>
               </div>
             </div>
@@ -1651,63 +1876,76 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                 </div>
               </div>
               <div>
-                <div className="font-semibold text-orange-300">FLARE &amp; CLIMB</div>
+                <div className="font-semibold text-orange-300">ABILITY &amp; FLARE</div>
                 <div className="mt-0.5 text-slate-400">
-                  200 Flares · Up / Down
+                  Special Power · Flares
                 </div>
               </div>
             </div>
           )}
 
-          {/* Hangar Aircraft Selection */}
-          <div className="mt-4">
-            <div className="text-xs font-semibold text-slate-400 mb-2">Hangar · Select Aircraft:</div>
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                { id: 'f35', name: 'F-35 Lightning', role: 'Balanced Interceptor', stats: '900 HP · 120 Gun · 6 Missiles' },
-                { id: 'a10', name: 'A-10 Warthog', role: 'Heavy Striker', stats: '1400 HP · 180 Gun · 10 Missiles' },
-                { id: 'su57', name: 'Su-57 Felon', role: 'Supersonic Stealth', stats: '750 HP · 100 Gun · 8 Missiles' },
-              ].map((ac) => (
-                <button
-                  key={ac.id}
-                  type="button"
-                  onClick={() => setSelectedAircraft(ac.id as AircraftClass)}
-                  className={`flex flex-col rounded-lg border p-2.5 text-left transition-all ${
-                    selectedAircraft === ac.id
-                      ? 'border-cyan-400 bg-cyan-950/60 text-white shadow-lg'
-                      : 'border-white/10 bg-slate-900/60 text-slate-400 hover:bg-slate-800'
-                  }`}
-                >
-                  <span className="font-display text-xs font-bold text-slate-100">{ac.name}</span>
-                  <span className="text-[10px] text-cyan-300 mt-0.5">{ac.role}</span>
-                  <span className="text-[9px] text-slate-400 mt-1">{ac.stats}</span>
-                </button>
-              ))}
+          {/* Equipped World Aircraft Card + Garage Button */}
+          <div className="mt-4 rounded-xl border border-cyan-400/40 bg-slate-900/80 p-3.5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="rounded border border-white/20 bg-slate-800 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-cyan-300">
+                    {selectedSpec.countryCode}
+                  </span>
+                  <span className="font-display truncate text-sm font-bold text-white">
+                    {selectedSpec.name}
+                  </span>
+                </div>
+                <div className="mt-1 text-xs text-slate-300">
+                  {selectedSpec.role} · <span className="text-cyan-300">{selectedSpec.abilityName}</span>
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono-tabular text-[11px] text-slate-400">
+                  <span>{selectedSpec.maxHp} HP</span>
+                  <span>·</span>
+                  <span>{Math.round(selectedSpec.topSpeed * 8.4)} kts</span>
+                  <span>·</span>
+                  <span>{selectedSpec.maxBullets} Gun</span>
+                  <span>·</span>
+                  <span>{selectedSpec.maxMissiles} Missiles</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setGarageOpen(true)}
+                className="flex shrink-0 items-center justify-center gap-2 rounded-lg border border-cyan-300/70 bg-cyan-500/20 px-4 py-2.5 text-xs font-bold text-cyan-100 transition-colors hover:bg-cyan-500/35"
+              >
+                <Wrench className="h-4 w-4 text-cyan-300" />
+                <span>Garage ({WORLD_AIRCRAFT.length} Planes)</span>
+              </button>
             </div>
           </div>
 
           {/* Environment & Weather Selection */}
           <div className="mt-4">
-            <div className="text-xs font-semibold text-slate-400 mb-2">Environment &amp; Weather:</div>
+            <div className="mb-2 text-xs font-semibold text-slate-400">Environment &amp; Weather:</div>
             <div className="grid grid-cols-4 gap-2">
               {[
-                { id: 'day', name: 'Day ☀️', desc: 'Clear Skies' },
-                { id: 'sunset', name: 'Sunset 🌇', desc: 'Golden Hour' },
-                { id: 'night', name: 'Night 🌙', desc: 'Midnight Ops' },
-                { id: 'storm', name: 'Storm ⚡', desc: 'Thunder & Lightning' },
+                { id: 'day' as const, name: 'Day', desc: 'Clear Skies', Icon: Sun, iconColor: 'text-amber-300' },
+                { id: 'sunset' as const, name: 'Sunset', desc: 'Golden Hour', Icon: Sunrise, iconColor: 'text-orange-400' },
+                { id: 'night' as const, name: 'Night', desc: 'Midnight Ops', Icon: Moon, iconColor: 'text-sky-300' },
+                { id: 'storm' as const, name: 'Storm', desc: 'Thunderstorms', Icon: CloudLightning, iconColor: 'text-cyan-300' },
               ].map((env) => (
                 <button
                   key={env.id}
                   type="button"
-                  onClick={() => setSelectedEnvironment(env.id as 'day' | 'sunset' | 'night' | 'storm')}
-                  className={`flex flex-col rounded-lg border p-2 text-center transition-all ${
+                  onClick={() => setSelectedEnvironment(env.id)}
+                  className={`flex flex-col items-center rounded-lg border p-2 text-center transition-all ${
                     selectedEnvironment === env.id
                       ? 'border-cyan-400 bg-cyan-950/60 text-white shadow-lg'
                       : 'border-white/10 bg-slate-900/60 text-slate-400 hover:bg-slate-800'
                   }`}
                 >
-                  <span className="font-display text-xs font-bold text-slate-100">{env.name}</span>
-                  <span className="text-[9px] text-cyan-300 mt-0.5">{env.desc}</span>
+                  <div className="flex items-center gap-1">
+                    <env.Icon className={`h-3.5 w-3.5 ${env.iconColor}`} />
+                    <span className="font-display text-xs font-bold text-slate-100">{env.name}</span>
+                  </div>
+                  <span className="mt-0.5 text-[9px] text-cyan-300">{env.desc}</span>
                 </button>
               ))}
             </div>
@@ -1802,19 +2040,13 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                 className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-cyan-300"
               >
                 <Users className="h-3.5 w-3.5" />
-                Launch Multiplayer (
-                {selectedAircraft === 'a10'
-                  ? 'A-10'
-                  : selectedAircraft === 'su57'
-                    ? 'Su-57'
-                    : 'F-35'}
-                )
+                Launch Multiplayer ({selectedSpec.shortName})
               </button>
             </div>
           </div>
 
           <div className="mt-4 text-xs text-slate-400">
-            Fly through the green Island Rings to heal &amp; rearm · Press 4 for Cockpit View.
+            Fly through green Island Rings to heal &amp; rearm · Press E for Special Ability · Avoid plunging into the ocean.
           </div>
         </div>
       )}
@@ -1886,6 +2118,17 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                 {copiedInvite ? 'Copied Link' : 'Copy Invite'}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedAircraft(hud.aircraftClass);
+                setGarageOpen(true);
+              }}
+              className="flex items-center gap-2 rounded-lg border border-cyan-400/50 bg-cyan-950/60 px-4 py-2 text-sm font-semibold text-cyan-200 hover:bg-cyan-900/70"
+            >
+              <Wrench className="h-4 w-4" />
+              Garage
+            </button>
             <button
               type="button"
               onClick={onReturnMenu}
@@ -1965,14 +2208,20 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
       {hud.phase === 'gameover' && (
         <div className="pointer-events-auto mx-auto my-auto w-[min(460px,92vw)] rounded-xl border border-red-500/40 bg-slate-950/94 p-7 text-slate-100 shadow-2xl">
           <h2 className="font-display text-3xl font-bold text-red-400">
-            {hud.defeatReason === 'player' ? 'Jet Shot Down' : 'Island Base Lost'}
+            {hud.defeatReason === 'water'
+              ? 'Crashed Into Ocean'
+              : hud.defeatReason === 'player'
+                ? 'Jet Shot Down'
+                : 'Island Base Lost'}
           </h2>
           <p className="mt-2 text-sm text-slate-300">
-            {hud.mode === 'f16'
-              ? `An F-16 shot down your aircraft at ${hud.kills} / 50 kills.`
-              : hud.defeatReason === 'player'
-                ? `Enemy fire brought down your aircraft on Wave ${hud.wave}.`
-                : `Enemy waves overwhelmed your island defenses on Wave ${hud.wave}.`}
+            {hud.defeatReason === 'water'
+              ? `Your ${activeSpec.shortName} impacted the sea and exploded.`
+              : hud.mode === 'f16'
+                ? `An F-16 shot down your aircraft at ${hud.kills} / 50 kills.`
+                : hud.defeatReason === 'player'
+                  ? `Enemy fire brought down your aircraft on Wave ${hud.wave}.`
+                  : `Enemy waves overwhelmed your island defenses on Wave ${hud.wave}.`}
           </p>
 
           <div className="mt-5 grid grid-cols-3 gap-3 rounded-lg border border-white/10 bg-slate-900/80 p-4 text-center">
@@ -2026,6 +2275,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
             onJoystick={onJoystick}
             onVirtualKey={onVirtualKey}
             onTriggerMissile={onTriggerMissile}
+            onTriggerAbility={onTriggerAbility}
           />
         )}
 
@@ -2247,6 +2497,25 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                       FLARES [O]
                     </TabletHoldButton>
 
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onTriggerAbility();
+                      }}
+                      disabled={hud.abilityCooldown > 0}
+                      className={`rounded border px-2.5 py-1 text-[11px] font-bold tracking-wide transition-colors ${
+                        hud.abilityActiveTimer > 0
+                          ? 'border-emerald-400 bg-emerald-950/80 text-emerald-200'
+                          : hud.abilityCooldown <= 0
+                            ? 'border-cyan-400/70 bg-cyan-950/75 text-cyan-300 hover:bg-cyan-900/80'
+                            : 'border-white/10 bg-slate-900/70 text-slate-500'
+                      }`}
+                    >
+                      ABILITY [E]
+                    </button>
+
                     <TabletHoldButton
                       keyCode="ArrowUp"
                       onVirtualKey={onVirtualKey}
@@ -2338,6 +2607,271 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
         </div>
       ) : (
         <div />
+      )}
+
+      {/* WORLD AIRCRAFT GARAGE MODAL */}
+      {garageOpen && (
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/80 p-3 sm:p-6">
+          <div className="flex max-h-[90vh] w-[min(920px,96vw)] flex-col overflow-hidden rounded-2xl border border-cyan-400/40 bg-slate-950/96 text-slate-100 shadow-2xl">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <Wrench className="h-5 w-5 text-cyan-300" />
+                <div>
+                  <h2 className="font-display text-lg font-bold tracking-wide text-white">
+                    World Aircraft Garage
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    {WORLD_AIRCRAFT.length} iconic aircraft from around the world with unique stats and special abilities
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGarageOpen(false)}
+                aria-label="Close garage"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Region Filter Bar */}
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 bg-slate-900/60 px-5 py-2.5">
+              {(
+                ['All', 'North America', 'Europe & Eurasia', 'Asia-Pacific', 'Classics'] as const
+              ).map((region) => {
+                const count =
+                  region === 'All'
+                    ? WORLD_AIRCRAFT.length
+                    : WORLD_AIRCRAFT.filter((a) => a.region === region).length;
+                return (
+                  <button
+                    key={region}
+                    type="button"
+                    onClick={() => setGarageRegion(region)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      garageRegion === region
+                        ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
+                        : 'border-white/10 bg-slate-900/80 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    }`}
+                  >
+                    {region} ({count})
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Two-Pane Browser + Spec Inspector */}
+            <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[1.25fr_1fr]">
+              {/* Left Grid: All Matching Planes */}
+              <div className="grid grid-cols-1 gap-2 overflow-y-auto p-4 sm:grid-cols-2 md:border-r md:border-white/10">
+                {garageFilteredAircraft.map((ac) => {
+                  const isSelected = selectedAircraft === ac.id;
+                  return (
+                    <button
+                      key={ac.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedAircraft(ac.id);
+                        if (hud.phase === 'menu') {
+                          onPreviewAircraft(ac.id);
+                        }
+                      }}
+                      className={`flex flex-col justify-between rounded-xl border p-3 text-left transition-all ${
+                        isSelected
+                          ? 'border-cyan-400 bg-cyan-950/55 shadow-lg'
+                          : 'border-white/10 bg-slate-900/65 hover:border-white/25 hover:bg-slate-900'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="rounded border border-white/15 bg-slate-800 px-1.5 py-0.5 font-mono-tabular text-[9px] font-bold text-cyan-300">
+                              {ac.countryCode}
+                            </span>
+                            <span className="font-display truncate text-sm font-bold text-white">
+                              {ac.shortName}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] font-medium text-slate-300">
+                            {ac.name}
+                          </div>
+                        </div>
+                        <span
+                          className="mt-1 h-3 w-3 shrink-0 rounded-full border border-white/30"
+                          style={{ backgroundColor: ac.palette.stripeHex }}
+                        />
+                      </div>
+
+                      <div className="mt-2 flex items-center justify-between gap-2 border-t border-white/10 pt-2 text-[10px]">
+                        <span className="truncate font-medium text-cyan-300">
+                          {ac.abilityName}
+                        </span>
+                        <span className="font-mono-tabular shrink-0 text-slate-400">
+                          {ac.maxHp} HP
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Right Inspector: Selected Aircraft Specs & Special Ability */}
+              <div className="flex flex-col justify-between overflow-y-auto bg-slate-900/45 p-5">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="rounded border border-cyan-400/40 bg-cyan-950/70 px-2 py-0.5 font-mono-tabular text-[10px] font-bold text-cyan-200">
+                      {selectedSpec.country}
+                    </span>
+                    <span className="text-xs font-medium text-slate-400">
+                      {selectedSpec.role}
+                    </span>
+                  </div>
+
+                  <h3 className="font-display mt-2 text-2xl font-bold text-white">
+                    {selectedSpec.name}
+                  </h3>
+
+                  {/* Performance Bars */}
+                  <div className="mt-4 space-y-3">
+                    <div>
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-400">Airframe Armor</span>
+                        <span className="font-mono-tabular font-bold text-sky-300">
+                          {selectedSpec.maxHp} HP
+                        </span>
+                      </div>
+                      <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full bg-sky-400"
+                          style={{ width: `${Math.min(100, Math.round((selectedSpec.maxHp / 1400) * 100))}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-400">Top Speed</span>
+                        <span className="font-mono-tabular font-bold text-emerald-300">
+                          {Math.round(selectedSpec.topSpeed * 8.4)} kts
+                        </span>
+                      </div>
+                      <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full bg-emerald-400"
+                          style={{ width: `${Math.min(100, Math.round((selectedSpec.topSpeed / 128) * 100))}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-400">Turn Agility</span>
+                        <span className="font-mono-tabular font-bold text-amber-300">
+                          {(selectedSpec.turnRate * 4).toFixed(1)}G
+                        </span>
+                      </div>
+                      <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full bg-amber-400"
+                          style={{ width: `${Math.min(100, Math.round((selectedSpec.turnRate / 2.75) * 100))}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 pt-1 text-center">
+                      <div className="rounded-lg border border-white/10 bg-slate-950/70 p-2">
+                        <div className="text-[10px] text-slate-400">Cannon</div>
+                        <div className="font-mono-tabular text-xs font-bold text-amber-300">
+                          {selectedSpec.maxBullets} ({selectedSpec.gunDamage}d)
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-white/10 bg-slate-950/70 p-2">
+                        <div className="text-[10px] text-slate-400">Missiles</div>
+                        <div className="font-mono-tabular text-xs font-bold text-red-400">
+                          {selectedSpec.maxMissiles} Racks
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-white/10 bg-slate-950/70 p-2">
+                        <div className="text-[10px] text-slate-400">Flares</div>
+                        <div className="font-mono-tabular text-xs font-bold text-orange-300">
+                          {selectedSpec.maxFlares}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Special Ability Card */}
+                  <div className="mt-4 rounded-xl border border-cyan-400/40 bg-cyan-950/40 p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-200">
+                        <Sparkles className="h-4 w-4 text-cyan-300" />
+                        <span>Special Ability [E]</span>
+                      </div>
+                      <span className="font-mono-tabular text-[11px] font-semibold text-cyan-300">
+                        {selectedSpec.abilityCooldownSec}s CD
+                      </span>
+                    </div>
+                    <div className="font-display mt-1.5 text-sm font-bold text-white">
+                      {selectedSpec.abilityName}
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                      {selectedSpec.abilityDesc}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Confirm / Launch Action */}
+                <div className="mt-5 flex items-center justify-end gap-2 border-t border-white/10 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setGarageOpen(false)}
+                    className="rounded-lg border border-white/15 bg-slate-900 px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                  >
+                    Close
+                  </button>
+                  {hud.phase === 'menu' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onPreviewAircraft(selectedSpec.id);
+                        setGarageOpen(false);
+                      }}
+                      className="flex items-center gap-2 rounded-lg bg-cyan-400 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-300"
+                    >
+                      <Check className="h-4 w-4" />
+                      Equip {selectedSpec.shortName}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGarageOpen(false);
+                        if (hud.mode === 'multiplayer' && hud.multiplayer) {
+                          onStartMultiplayer(
+                            hud.multiplayer.roomId,
+                            hud.multiplayer.callsign,
+                            selectedSpec.id,
+                            hud.environment,
+                          );
+                        } else {
+                          onStartGame(hud.mode, selectedSpec.id, hud.environment);
+                        }
+                      }}
+                      className="flex items-center gap-2 rounded-lg bg-cyan-400 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-300"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      {hud.mode === 'multiplayer'
+                        ? `Rejoin as ${selectedSpec.shortName}`
+                        : `Fly ${selectedSpec.shortName}`}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
