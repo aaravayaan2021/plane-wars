@@ -130,16 +130,6 @@ export type ClientToServerMsg =
       type: 'water_crash';
     }
   | {
-      type: 'use_ability';
-      ox?: number;
-      oy?: number;
-      oz?: number;
-      dx?: number;
-      dy?: number;
-      dz?: number;
-      targetId?: string | null;
-    }
-  | {
       type: 'ping';
       t: number;
     };

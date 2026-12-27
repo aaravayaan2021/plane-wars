@@ -573,6 +573,124 @@ export function createPalmFrondTexture(maxAniso: number): THREE.CanvasTexture {
   return finalizeColorTexture(canvas, maxAniso);
 }
 
+export function createLeafSprigTexture(maxAniso: number): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  // Fine branching woody twig stem
+  ctx.strokeStyle = '#5c422a';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(128, 240);
+  ctx.quadraticCurveTo(118, 150, 130, 38);
+  ctx.stroke();
+
+  // Secondary twigs
+  const subBranches: [number, number, number, number][] = [
+    [124, 190, 56, 148],
+    [122, 168, 196, 132],
+    [124, 128, 48, 86],
+    [126, 110, 204, 72],
+    [128, 72, 82, 34],
+    [128, 66, 178, 30],
+  ];
+  ctx.lineWidth = 3;
+  for (const [x1, y1, x2, y2] of subBranches) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+
+  // Neutral-green pointed leaves (tinted per tree instanceColor)
+  const leafSpots: [number, number, number, number, number][] = [
+    [54, 146, -2.5, 34, 14],
+    [76, 162, -2.1, 28, 12],
+    [92, 178, -2.7, 24, 11],
+    [198, 130, -0.6, 34, 14],
+    [172, 146, -0.9, 28, 12],
+    [154, 162, -0.4, 24, 11],
+    [46, 84, -2.3, 36, 15],
+    [74, 102, -2.0, 30, 13],
+    [96, 118, -2.5, 25, 11],
+    [206, 70, -0.7, 36, 15],
+    [176, 88, -1.0, 30, 13],
+    [152, 104, -0.5, 25, 11],
+    [80, 34, -2.0, 30, 13],
+    [102, 52, -2.3, 26, 11],
+    [178, 30, -1.0, 30, 13],
+    [154, 48, -0.7, 26, 11],
+    [129, 28, -1.55, 34, 14],
+    [122, 74, -1.75, 26, 12],
+    [136, 134, -1.35, 26, 12],
+  ];
+  for (let i = 0; i < leafSpots.length; i++) {
+    const [lx, ly, ang, len, wid] = leafSpots[i];
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(ang);
+    const grad = ctx.createLinearGradient(0, 0, len, 0);
+    grad.addColorStop(0, i % 2 === 0 ? '#687e5c' : '#7b946c');
+    grad.addColorStop(0.6, i % 2 === 0 ? '#9ab587' : '#a8c295');
+    grad.addColorStop(1, '#c4daa9');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(-len * 0.2, 0);
+    ctx.quadraticCurveTo(len * 0.35, -wid, len, 0);
+    ctx.quadraticCurveTo(len * 0.35, wid, -len * 0.2, 0);
+    ctx.closePath();
+    ctx.fill();
+    // Subtle central vein
+    ctx.strokeStyle = 'rgba(220, 238, 196, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-len * 0.1, 0);
+    ctx.lineTo(len * 0.85, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  return finalizeColorTexture(canvas, maxAniso);
+}
+
+export function createHeartwoodTexture(maxAniso: number): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#c8a373';
+  ctx.fillRect(0, 0, size, size);
+
+  // Vertical fibrous split-wood streaks
+  for (let x = 0; x < size; x += 2) {
+    const shade = (Math.sin(x * 0.42) + Math.random() * 0.9) * 14;
+    const r = Math.min(245, Math.max(120, Math.round(198 + shade)));
+    const g = Math.min(220, Math.max(92, Math.round(161 + shade * 0.85)));
+    const b = Math.min(180, Math.max(60, Math.round(112 + shade * 0.65)));
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(x, 0, 2, size);
+  }
+  // Darker splinter stress lines
+  ctx.fillStyle = 'rgba(92, 60, 32, 0.28)';
+  for (let i = 0; i < 42; i++) {
+    ctx.fillRect(
+      Math.random() * size,
+      Math.random() * size,
+      1 + Math.random() * 2,
+      18 + Math.random() * 44,
+    );
+  }
+
+  return finalizeColorTexture(canvas, maxAniso, 1, 2);
+}
+
 export function createRockTexture(maxAniso: number): THREE.CanvasTexture {
   const size = 512;
   const canvas = document.createElement('canvas');

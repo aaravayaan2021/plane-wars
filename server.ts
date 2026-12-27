@@ -65,9 +65,6 @@ interface ServerPlayer {
   lastMissileAt: number;
   lastFlareAt: number;
   lastRearmAt: number;
-  lastAbilityAt: number;
-  cloakUntil: number;
-  rapidFireUntil: number;
   kills: number;
   deaths: number;
   score: number;
@@ -283,15 +280,13 @@ function applyDamage(
   now: number,
 ): void {
   if (!victim.alive) return;
-  const effectiveDamage =
-    now < victim.cloakUntil ? Math.max(1, Math.round(damage * 0.5)) : damage;
-  victim.hp = Math.max(0, victim.hp - effectiveDamage);
+  victim.hp = Math.max(0, victim.hp - damage);
 
   broadcastRoom(room, {
     type: 'hit_event',
     attackerId,
     victimId: victim.id,
-    damage: effectiveDamage,
+    damage,
   });
 
   if (victim.hp <= 0) {
@@ -347,8 +342,6 @@ function stepRooms(dt: number, now: number): void {
         p.missiles = p.maxMissiles;
         p.flares = p.maxFlares;
         p.lastMissileAt = 0;
-        p.cloakUntil = 0;
-        p.rapidFireUntil = 0;
         p.alive = true;
         broadcastRoom(room, {
           type: 'respawned',
@@ -739,9 +732,6 @@ async function startServer(): Promise<void> {
           lastMissileAt: 0,
           lastFlareAt: 0,
           lastRearmAt: 0,
-          lastAbilityAt: 0,
-          cloakUntil: 0,
-          rapidFireUntil: 0,
           kills: 0,
           deaths: 0,
           score: 0,
@@ -791,7 +781,7 @@ async function startServer(): Promise<void> {
         activePlayer.heading = Number.isFinite(msg.heading) ? msg.heading : 0;
         activePlayer.pitch = clamp(msg.pitch, -1.4, 1.4);
         activePlayer.roll = Number.isFinite(msg.roll) ? msg.roll : 0;
-        activePlayer.speed = clamp(msg.speed, -60, 160);
+        activePlayer.speed = clamp(msg.speed, 0, 160);
         activePlayer.mach = clamp(msg.mach, 0, 2.5);
         activePlayer.afterburner = Boolean(msg.afterburner);
         activePlayer.barrelRollDir =
@@ -824,8 +814,7 @@ async function startServer(): Promise<void> {
       }
 
       if (msg.type === 'fire_bullet') {
-        const rapidActive = now < activePlayer.rapidFireUntil;
-        if (!activePlayer.alive || (!rapidActive && activePlayer.bullets <= 0)) return;
+        if (!activePlayer.alive || activePlayer.bullets <= 0) return;
         if (
           !Number.isFinite(msg.ox) ||
           !Number.isFinite(msg.oy) ||
@@ -836,16 +825,12 @@ async function startServer(): Promise<void> {
         ) {
           return;
         }
-        if (now - activePlayer.lastBulletAt < (rapidActive ? 18 : 32)) return;
+        if (now - activePlayer.lastBulletAt < 32) return;
         activePlayer.lastBulletAt = now;
-        if (!rapidActive) {
-          activePlayer.bullets -= 1;
-        }
+        activePlayer.bullets -= 1;
 
         const spec = AIRCRAFT_BY_ID[activePlayer.aircraftClass];
-        const damage = rapidActive
-          ? Math.round(spec.gunDamage * 1.35)
-          : spec.gunDamage;
+        const damage = spec.gunDamage;
 
         const dLen = Math.hypot(msg.dx, msg.dy, msg.dz) || 1;
         const dx = msg.dx / dLen;
@@ -974,114 +959,6 @@ async function startServer(): Promise<void> {
           );
         }
         return;
-      }
-
-      if (msg.type === 'use_ability') {
-        if (!activePlayer.alive) return;
-        const spec = AIRCRAFT_BY_ID[activePlayer.aircraftClass];
-        if (now - activePlayer.lastAbilityAt < (spec.abilityCooldownSec - 0.5) * 1000) {
-          return;
-        }
-        activePlayer.lastAbilityAt = now;
-
-        if (spec.abilityKind === 'stealth_cloak') {
-          activePlayer.cloakUntil = now + spec.abilityDurationSec * 1000;
-          for (const m of activeRoom.missiles) {
-            if (m.targetId === activePlayer.id) {
-              m.targetId = null;
-            }
-          }
-        } else if (spec.abilityKind === 'rapid_cannon') {
-          activePlayer.rapidFireUntil = now + spec.abilityDurationSec * 1000;
-        } else if (spec.abilityKind === 'flare_storm') {
-          activePlayer.flares = Math.min(activePlayer.maxFlares, activePlayer.flares + 30);
-          const fanFlares: FlareSpawnPayload[] = [];
-          for (let i = 0; i < 8; i++) {
-            const ang = (i / 8) * Math.PI * 2;
-            const fl: FlareSpawnPayload = {
-              x: activePlayer.x + Math.cos(ang) * 1.8,
-              y: activePlayer.y - 0.3,
-              z: activePlayer.z + Math.sin(ang) * 1.8,
-              vx: Math.cos(ang) * 20,
-              vy: -3 - (i % 3) * 2,
-              vz: Math.sin(ang) * 20,
-            };
-            activeRoom.flares.push({
-              id: `flr_${nextEntityCounter++}`,
-              ownerId: activePlayer.id,
-              x: fl.x,
-              y: fl.y,
-              z: fl.z,
-              vx: fl.vx,
-              vy: fl.vy,
-              vz: fl.vz,
-              life: 3.1,
-            });
-            fanFlares.push(fl);
-          }
-          broadcastRoom(
-            activeRoom,
-            {
-              type: 'flare_burst',
-              ownerId: activePlayer.id,
-              flares: fanFlares,
-            },
-            activePlayer.id,
-          );
-        } else if (spec.abilityKind === 'airframe_repair') {
-          activePlayer.hp = Math.min(
-            activePlayer.maxHp,
-            activePlayer.hp + Math.round(activePlayer.maxHp * 0.28),
-          );
-          activePlayer.bullets = Math.min(
-            activePlayer.maxBullets,
-            activePlayer.bullets + 30,
-          );
-          activePlayer.missiles = Math.min(
-            activePlayer.maxMissiles,
-            activePlayer.missiles + 1,
-          );
-        } else if (
-          spec.abilityKind === 'missile_salvo' &&
-          Number.isFinite(msg.ox) &&
-          Number.isFinite(msg.oy) &&
-          Number.isFinite(msg.oz) &&
-          Number.isFinite(msg.dx) &&
-          Number.isFinite(msg.dy) &&
-          Number.isFinite(msg.dz)
-        ) {
-          const dLen = Math.hypot(msg.dx!, msg.dy!, msg.dz!) || 1;
-          const baseDx = msg.dx! / dLen;
-          const baseDy = msg.dy! / dLen;
-          const baseDz = msg.dz! / dLen;
-          const validTarget =
-            msg.targetId &&
-            msg.targetId !== activePlayer.id &&
-            activeRoom.players.get(msg.targetId)?.alive
-              ? msg.targetId
-              : null;
-          for (const spreadAngle of [-0.14, 0, 0.14]) {
-            const cos = Math.cos(spreadAngle);
-            const sin = Math.sin(spreadAngle);
-            const dx = baseDx * cos - baseDz * sin;
-            const dz = baseDx * sin + baseDz * cos;
-            activeRoom.missiles.push({
-              id: `msl_${nextEntityCounter++}`,
-              ownerId: activePlayer.id,
-              targetId: validTarget,
-              decoyFlareId: null,
-              x: msg.ox!,
-              y: msg.oy!,
-              z: msg.oz!,
-              vx: dx * 165,
-              vy: baseDy * 165,
-              vz: dz * 165,
-              speed: 175,
-              life: 5.5,
-              damage: 115,
-            });
-          }
-        }
       }
     });
 

@@ -42,14 +42,6 @@ export type AirframeModelStyle =
   | 'delta_tailless'
   | 'prop_warbird';
 
-export type AircraftAbilityKind =
-  | 'afterburner_surge'
-  | 'stealth_cloak'
-  | 'rapid_cannon'
-  | 'missile_salvo'
-  | 'flare_storm'
-  | 'airframe_repair';
-
 export interface AircraftSpec {
   id: AircraftId;
   shortName: string;
@@ -77,11 +69,6 @@ export interface AircraftSpec {
   turnRate: number;
   gunDamage: number;
   missileCooldown: number;
-  abilityKind: AircraftAbilityKind;
-  abilityName: string;
-  abilityDesc: string;
-  abilityDurationSec: number;
-  abilityCooldownSec: number;
 }
 
 export const WORLD_AIRCRAFT: AircraftSpec[] = [
@@ -112,11 +99,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 1.95,
     gunDamage: 26,
     missileCooldown: 1.0,
-    abilityKind: 'stealth_cloak',
-    abilityName: 'DAS Stealth Cloak',
-    abilityDesc: 'Breaks incoming missile locks and cuts incoming damage by 50% for 6s.',
-    abilityDurationSec: 6,
-    abilityCooldownSec: 17,
   },
   {
     id: 'f22',
@@ -145,11 +127,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 2.35,
     gunDamage: 27,
     missileCooldown: 0.92,
-    abilityKind: 'afterburner_surge',
-    abilityName: 'Supercruise Vectoring',
-    abilityDesc: 'Thrust-vector surge boosts Mach speed and turn agility for 5.5s.',
-    abilityDurationSec: 5.5,
-    abilityCooldownSec: 15,
   },
   {
     id: 'f16',
@@ -178,11 +155,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 2.55,
     gunDamage: 25,
     missileCooldown: 0.95,
-    abilityKind: 'afterburner_surge',
-    abilityName: '9G Viper Surge',
-    abilityDesc: 'Engages combat overdrive for razor-tight turns and high-G thrust for 5s.',
-    abilityDurationSec: 5,
-    abilityCooldownSec: 13,
   },
   {
     id: 'f18',
@@ -211,11 +183,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 2.1,
     gunDamage: 26,
     missileCooldown: 0.9,
-    abilityKind: 'missile_salvo',
-    abilityName: 'Carrier Salvo',
-    abilityDesc: 'Launches an instant 3-missile spread at nearby forward targets.',
-    abilityDurationSec: 1,
-    abilityCooldownSec: 15,
   },
   {
     id: 'f15',
@@ -244,11 +211,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 1.9,
     gunDamage: 27,
     missileCooldown: 0.85,
-    abilityKind: 'missile_salvo',
-    abilityName: 'Eagle Missile Truck',
-    abilityDesc: 'Fires an instant 3-missile barrage with zero rack cost.',
-    abilityDurationSec: 1,
-    abilityCooldownSec: 14,
   },
   {
     id: 'f14',
@@ -277,11 +239,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 1.95,
     gunDamage: 26,
     missileCooldown: 0.9,
-    abilityKind: 'missile_salvo',
-    abilityName: 'Phoenix Volley',
-    abilityDesc: 'Sweeps wings back and fires 3 long-range homing missiles.',
-    abilityDurationSec: 1,
-    abilityCooldownSec: 15,
   },
   {
     id: 'a10',
@@ -310,11 +267,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 1.75,
     gunDamage: 32,
     missileCooldown: 1.0,
-    abilityKind: 'rapid_cannon',
-    abilityName: 'GAU-8 BRRRT Burst',
-    abilityDesc: 'Doubles cannon fire rate and damage with free ammo for 5.5s.',
-    abilityDurationSec: 5.5,
-    abilityCooldownSec: 14,
   },
   {
     id: 'sr71',
@@ -343,11 +295,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 1.65,
     gunDamage: 25,
     missileCooldown: 1.0,
-    abilityKind: 'afterburner_surge',
-    abilityName: 'J58 Mach 3 Surge',
-    abilityDesc: 'Ignites dual shock-cone afterburners for blistering top speed for 6s.',
-    abilityDurationSec: 6,
-    abilityCooldownSec: 13,
   },
   {
     id: 'b2',
@@ -376,11 +323,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 1.6,
     gunDamage: 28,
     missileCooldown: 0.95,
-    abilityKind: 'stealth_cloak',
-    abilityName: 'Radar Ghost Field',
-    abilityDesc: 'Low-observable cloak sheds missile locks and halves incoming damage for 7s.',
-    abilityDurationSec: 7,
-    abilityCooldownSec: 16,
   },
   {
     id: 'su57',
@@ -409,11 +351,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 2.45,
     gunDamage: 27,
     missileCooldown: 0.95,
-    abilityKind: 'afterburner_surge',
-    abilityName: 'Cobra Overdrive',
-    abilityDesc: 'Unlocks super-maneuverability turn rate and high Mach acceleration for 5.5s.',
-    abilityDurationSec: 5.5,
-    abilityCooldownSec: 14,
   },
   {
     id: 'mig29',
@@ -442,11 +379,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 2.25,
     gunDamage: 26,
     missileCooldown: 0.95,
-    abilityKind: 'flare_storm',
-    abilityName: 'Thermal Flare Curtain',
-    abilityDesc: 'Blasts 8 decoy flares around your tail and restores +30 flares.',
-    abilityDurationSec: 1.5,
-    abilityCooldownSec: 13,
   },
   {
     id: 'typhoon',
@@ -475,11 +407,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 2.35,
     gunDamage: 26,
     missileCooldown: 0.92,
-    abilityKind: 'rapid_cannon',
-    abilityName: 'Mauser BK-27 Overdrive',
-    abilityDesc: 'Doubles cannon fire rate and damage without spending bullets for 5s.',
-    abilityDurationSec: 5,
-    abilityCooldownSec: 14,
   },
   {
     id: 'rafale',
@@ -508,11 +435,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 2.3,
     gunDamage: 27,
     missileCooldown: 0.9,
-    abilityKind: 'flare_storm',
-    abilityName: 'SPECTRA Decoy Wall',
-    abilityDesc: 'Fires an 8-flare IR defense shield and replenishes +30 flares.',
-    abilityDurationSec: 1.5,
-    abilityCooldownSec: 13,
   },
   {
     id: 'gripen',
@@ -541,11 +463,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 2.4,
     gunDamage: 26,
     missileCooldown: 0.92,
-    abilityKind: 'airframe_repair',
-    abilityName: 'Field Turnaround Kit',
-    abilityDesc: 'Restores +260 HP, +30 gun rounds, and +1 missile mid-flight.',
-    abilityDurationSec: 1.2,
-    abilityCooldownSec: 17,
   },
   {
     id: 'j20',
@@ -574,11 +491,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 2.05,
     gunDamage: 26,
     missileCooldown: 0.92,
-    abilityKind: 'stealth_cloak',
-    abilityName: 'Dragon ECM Cloak',
-    abilityDesc: 'Drops missile lock-ons and reduces incoming hit damage by 50% for 6s.',
-    abilityDurationSec: 6,
-    abilityCooldownSec: 17,
   },
   {
     id: 'f2',
@@ -607,11 +519,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 2.25,
     gunDamage: 26,
     missileCooldown: 0.92,
-    abilityKind: 'missile_salvo',
-    abilityName: 'Maritime Strike Salvo',
-    abilityDesc: 'Fires an instant 3-missile volley without consuming stored missiles.',
-    abilityDurationSec: 1,
-    abilityCooldownSec: 15,
   },
   {
     id: 'tejas',
@@ -640,11 +547,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 2.45,
     gunDamage: 26,
     missileCooldown: 0.95,
-    abilityKind: 'airframe_repair',
-    abilityName: 'Self-Seal Patch',
-    abilityDesc: 'Repairs +250 HP and restores +30 gun rounds and +1 missile.',
-    abilityDurationSec: 1.2,
-    abilityCooldownSec: 17,
   },
   {
     id: 'kf21',
@@ -673,11 +575,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 2.15,
     gunDamage: 27,
     missileCooldown: 0.92,
-    abilityKind: 'rapid_cannon',
-    abilityName: 'Boramae Vulcan Surge',
-    abilityDesc: 'Overclocks the 20mm rotary cannon for double fire rate for 5s.',
-    abilityDurationSec: 5,
-    abilityCooldownSec: 14,
   },
   {
     id: 'p51',
@@ -706,11 +603,6 @@ export const WORLD_AIRCRAFT: AircraftSpec[] = [
     turnRate: 2.75,
     gunDamage: 30,
     missileCooldown: 1.05,
-    abilityKind: 'airframe_repair',
-    abilityName: 'Ace Airframe Patch',
-    abilityDesc: 'Repairs +300 HP and reloads +40 .50 cal rounds & +1 missile.',
-    abilityDurationSec: 1.2,
-    abilityCooldownSec: 15,
   },
 ];
 

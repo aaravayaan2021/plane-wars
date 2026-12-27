@@ -19,7 +19,6 @@ import {
   RotateCcw,
   RotateCw,
   Shield,
-  Sparkles,
   Sun,
   Sunrise,
   Tablet,
@@ -59,7 +58,6 @@ interface TacticalHudProps {
   onTogglePause: () => void;
   onToggleCockpit: () => void;
   onTriggerMissile: () => void;
-  onTriggerAbility: () => void;
   onPreviewAircraft: (aircraftClass: AircraftClass) => void;
   onVirtualKey: (code: string, pressed: boolean) => void;
   onJoystick: (nx: number, ny: number) => void;
@@ -158,7 +156,6 @@ interface TabletFlightControlsProps {
   onJoystick: (nx: number, ny: number) => void;
   onVirtualKey: (code: string, pressed: boolean) => void;
   onTriggerMissile: () => void;
-  onTriggerAbility: () => void;
 }
 
 const TabletFlightControls: React.FC<TabletFlightControlsProps> = ({
@@ -167,7 +164,6 @@ const TabletFlightControls: React.FC<TabletFlightControlsProps> = ({
   onJoystick,
   onVirtualKey,
   onTriggerMissile,
-  onTriggerAbility,
 }) => {
   const padRef = useRef<HTMLDivElement | null>(null);
   const joyPointerId = useRef<number | null>(null);
@@ -291,9 +287,9 @@ const TabletFlightControls: React.FC<TabletFlightControlsProps> = ({
         </div>
       </div>
 
-      {/* Right Cluster: 2 Barrel Roll Buttons + Ability + Flare + Missile + Gun */}
+      {/* Right Cluster: 2 Barrel Roll Buttons + Flare + Missile + Gun */}
       <div className="pointer-events-auto flex flex-col items-end gap-2.5">
-        {/* Top Row: Roll Left, Roll Right, Ability, Flare */}
+        {/* Top Row: Roll Left, Roll Right, Flare */}
         <div className="flex items-center gap-2">
           <TabletHoldButton
             keyCode="KeyA"
@@ -314,33 +310,6 @@ const TabletFlightControls: React.FC<TabletFlightControlsProps> = ({
             <RotateCw className="h-4 w-4 text-sky-300" />
             <span className="mt-0.5 text-[10px] font-bold tracking-wide">ROLL R</span>
           </TabletHoldButton>
-
-          <button
-            type="button"
-            aria-label="Special Ability"
-            disabled={hud.abilityCooldown > 0}
-            onContextMenu={(e) => e.preventDefault()}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              if (hud.abilityCooldown <= 0) onTriggerAbility();
-            }}
-            className={`flex min-h-[54px] min-w-[74px] touch-none select-none flex-col items-center justify-center rounded-xl border px-2.5 py-1.5 shadow-lg transition-transform active:scale-95 ${
-              hud.abilityActiveTimer > 0
-                ? 'border-emerald-400 bg-emerald-950/90 text-emerald-200'
-                : hud.abilityCooldown <= 0
-                  ? 'border-cyan-400/80 bg-cyan-950/88 text-cyan-100'
-                  : 'border-white/10 bg-slate-950/75 text-slate-400'
-            }`}
-          >
-            <Sparkles className="h-4 w-4" />
-            <span className="mt-0.5 font-mono-tabular text-[10px] font-bold">
-              {hud.abilityActiveTimer > 0
-                ? `${hud.abilityActiveTimer.toFixed(1)}s`
-                : hud.abilityCooldown <= 0
-                  ? 'ABILITY'
-                  : `${hud.abilityCooldown.toFixed(0)}s`}
-            </span>
-          </button>
 
           <TabletHoldButton
             keyCode="KeyO"
@@ -428,7 +397,6 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
   onTogglePause,
   onToggleCockpit,
   onTriggerMissile,
-  onTriggerAbility,
   onPreviewAircraft,
   onVirtualKey,
   onJoystick,
@@ -1670,12 +1638,6 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-400">Ability</span>
-                    <span className="font-mono-tabular font-semibold text-cyan-300">
-                      E
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
                     <span className="text-slate-400">Look Back / View</span>
                     <span className="font-mono-tabular font-semibold text-slate-300">
                       K / 4
@@ -1686,72 +1648,10 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                 <div className="mt-2 space-y-1 text-[11px] text-slate-300">
                   <div>Left Stick: Turn, Boost, Brake</div>
                   <div>Climb / Dive: Altitude Buttons</div>
-                  <div>Right: Roll L/R, Flare, Ability</div>
+                  <div>Right: Roll L/R, Flare</div>
                   <div>Fire: Gun Hold &amp; Missile Tap</div>
                 </div>
               )}
-
-              {/* Active Aircraft Special Ability [E] Button */}
-              <div className="mt-2.5 border-t border-white/10 pt-2">
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onTriggerAbility();
-                  }}
-                  disabled={hud.phase !== 'playing' || hud.abilityCooldown > 0}
-                  className={`w-full rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
-                    hud.abilityActiveTimer > 0
-                      ? 'border-emerald-400 bg-emerald-950/80 text-emerald-200'
-                      : hud.abilityCooldown <= 0
-                        ? 'border-cyan-400/75 bg-cyan-950/75 text-cyan-100 hover:bg-cyan-900/75'
-                        : 'border-white/10 bg-slate-900/80 text-slate-400'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1 text-[11px] font-bold">
-                    <span className="flex items-center gap-1 truncate">
-                      <Sparkles className="h-3 w-3 shrink-0" />
-                      <span className="truncate">{hud.abilityName}</span>
-                    </span>
-                    <span className="font-mono-tabular shrink-0 text-[10px]">
-                      {hud.abilityActiveTimer > 0
-                        ? `${hud.abilityActiveTimer.toFixed(1)}s`
-                        : hud.abilityCooldown <= 0
-                          ? '[E]'
-                          : `${hud.abilityCooldown.toFixed(0)}s`}
-                    </span>
-                  </div>
-                  <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className={`h-full transition-all ${
-                        hud.abilityActiveTimer > 0
-                          ? 'bg-emerald-400'
-                          : hud.abilityCooldown <= 0
-                            ? 'bg-cyan-400'
-                            : 'bg-slate-500'
-                      }`}
-                      style={{
-                        width: `${
-                          hud.abilityCooldown <= 0
-                            ? 100
-                            : Math.max(
-                                0,
-                                Math.min(
-                                  100,
-                                  Math.round(
-                                    ((hud.abilityMaxCooldown - hud.abilityCooldown) /
-                                      Math.max(1, hud.abilityMaxCooldown)) *
-                                      100,
-                                  ),
-                                ),
-                              )
-                        }%`,
-                      }}
-                    />
-                  </div>
-                </button>
-              </div>
             </div>
           )}
         </div>
@@ -1833,7 +1733,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
               <div>
                 <div className="font-semibold text-slate-100">Arrow Keys</div>
                 <div className="mt-0.5 text-slate-400">
-                  Forward / Back / Turn
+                  Boost / Brake / Turn
                 </div>
               </div>
               <div>
@@ -1849,9 +1749,9 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                 </div>
               </div>
               <div>
-                <div className="font-semibold text-red-400">Enter · O · E</div>
+                <div className="font-semibold text-red-400">Enter / O</div>
                 <div className="mt-0.5 text-slate-400">
-                  Missiles · Flares · Ability
+                  Missiles · Flares
                 </div>
               </div>
             </div>
@@ -1876,9 +1776,9 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                 </div>
               </div>
               <div>
-                <div className="font-semibold text-orange-300">ABILITY &amp; FLARE</div>
+                <div className="font-semibold text-orange-300">FLARE &amp; CLIMB</div>
                 <div className="mt-0.5 text-slate-400">
-                  Special Power · Flares
+                  Flares · Up / Down
                 </div>
               </div>
             </div>
@@ -1897,7 +1797,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                   </span>
                 </div>
                 <div className="mt-1 text-xs text-slate-300">
-                  {selectedSpec.role} · <span className="text-cyan-300">{selectedSpec.abilityName}</span>
+                  {selectedSpec.role}
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono-tabular text-[11px] text-slate-400">
                   <span>{selectedSpec.maxHp} HP</span>
@@ -2046,7 +1946,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
           </div>
 
           <div className="mt-4 text-xs text-slate-400">
-            Fly through green Island Rings to heal &amp; rearm · Press E for Special Ability · Avoid plunging into the ocean.
+            Fly through green Island Rings to heal &amp; rearm · Press 4 for Cockpit View · Avoid plunging into the ocean.
           </div>
         </div>
       )}
@@ -2275,7 +2175,6 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
             onJoystick={onJoystick}
             onVirtualKey={onVirtualKey}
             onTriggerMissile={onTriggerMissile}
-            onTriggerAbility={onTriggerAbility}
           />
         )}
 
@@ -2497,25 +2396,6 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                       FLARES [O]
                     </TabletHoldButton>
 
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        onTriggerAbility();
-                      }}
-                      disabled={hud.abilityCooldown > 0}
-                      className={`rounded border px-2.5 py-1 text-[11px] font-bold tracking-wide transition-colors ${
-                        hud.abilityActiveTimer > 0
-                          ? 'border-emerald-400 bg-emerald-950/80 text-emerald-200'
-                          : hud.abilityCooldown <= 0
-                            ? 'border-cyan-400/70 bg-cyan-950/75 text-cyan-300 hover:bg-cyan-900/80'
-                            : 'border-white/10 bg-slate-900/70 text-slate-500'
-                      }`}
-                    >
-                      ABILITY [E]
-                    </button>
-
                     <TabletHoldButton
                       keyCode="ArrowUp"
                       onVirtualKey={onVirtualKey}
@@ -2622,7 +2502,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                     World Aircraft Garage
                   </h2>
                   <p className="text-xs text-slate-400">
-                    {WORLD_AIRCRAFT.length} iconic aircraft from around the world with unique stats and special abilities
+                    {WORLD_AIRCRAFT.length} iconic aircraft from around the world with unique flight stats and loadouts
                   </p>
                 </div>
               </div>
@@ -2706,7 +2586,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
 
                       <div className="mt-2 flex items-center justify-between gap-2 border-t border-white/10 pt-2 text-[10px]">
                         <span className="truncate font-medium text-cyan-300">
-                          {ac.abilityName}
+                          {ac.role}
                         </span>
                         <span className="font-mono-tabular shrink-0 text-slate-400">
                           {ac.maxHp} HP
@@ -2717,7 +2597,7 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                 })}
               </div>
 
-              {/* Right Inspector: Selected Aircraft Specs & Special Ability */}
+              {/* Right Inspector: Selected Aircraft Specs */}
               <div className="flex flex-col justify-between overflow-y-auto bg-slate-900/45 p-5">
                 <div>
                   <div className="flex items-center justify-between gap-2">
@@ -2800,25 +2680,6 @@ export const TacticalHud: React.FC<TacticalHudProps> = React.memo(({
                         </div>
                       </div>
                     </div>
-                  </div>
-
-                  {/* Special Ability Card */}
-                  <div className="mt-4 rounded-xl border border-cyan-400/40 bg-cyan-950/40 p-3.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-200">
-                        <Sparkles className="h-4 w-4 text-cyan-300" />
-                        <span>Special Ability [E]</span>
-                      </div>
-                      <span className="font-mono-tabular text-[11px] font-semibold text-cyan-300">
-                        {selectedSpec.abilityCooldownSec}s CD
-                      </span>
-                    </div>
-                    <div className="font-display mt-1.5 text-sm font-bold text-white">
-                      {selectedSpec.abilityName}
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                      {selectedSpec.abilityDesc}
-                    </p>
                   </div>
                 </div>
 

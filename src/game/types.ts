@@ -1,4 +1,4 @@
-import type { AircraftAbilityKind, AircraftId } from './aircraftCatalog';
+import type { AircraftId } from './aircraftCatalog';
 import type { MultiplayerHudState } from './multiplayerTypes';
 
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'victory' | 'gameover';
@@ -78,11 +78,6 @@ export interface HudState {
   maxMissileCooldown: number;
   flares: number;
   maxFlares: number;
-  abilityKind: AircraftAbilityKind;
-  abilityName: string;
-  abilityCooldown: number;
-  abilityMaxCooldown: number;
-  abilityActiveTimer: number;
   speedKts: number;
   mach: number;
   supersonic: boolean;

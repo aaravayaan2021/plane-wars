@@ -20,6 +20,8 @@ import {
   createF35SkinTexture,
   createFoliageTexture,
   createFuelTankTexture,
+  createHeartwoodTexture,
+  createLeafSprigTexture,
   createPalmFrondTexture,
   createParticleGlowTexture,
   createRockNormalMap,
@@ -3438,6 +3440,38 @@ export interface DestructibleObstacle {
   broken: boolean;
 }
 
+export interface TreeSpeciesBreakGeos {
+  snapX: number;
+  snapY: number;
+  snapZ: number;
+  stumpTrunk: THREE.BufferGeometry;
+  stumpSplinters: THREE.BufferGeometry;
+  upperTrunk: THREE.BufferGeometry;
+  upperSplinters: THREE.BufferGeometry;
+  upperCrown: THREE.BufferGeometry;
+  crownBaseHex: number;
+  trunkMat: THREE.MeshStandardMaterial;
+  crownMat: THREE.MeshStandardMaterial;
+  tipHeight: number;
+}
+
+export interface TreeBreakAssets {
+  pine: TreeSpeciesBreakGeos;
+  broadleaf: TreeSpeciesBreakGeos;
+  palm: TreeSpeciesBreakGeos;
+  heartwoodMat: THREE.MeshStandardMaterial;
+  barkMat: THREE.MeshStandardMaterial;
+  palmTrunkMat: THREE.MeshStandardMaterial;
+  leafSprigMat: THREE.MeshStandardMaterial;
+  palmFrondMat: THREE.MeshStandardMaterial;
+  splinterGeo: THREE.BufferGeometry;
+  barkShardGeo: THREE.BufferGeometry;
+  branchGeo: THREE.BufferGeometry;
+  leafSprigGeo: THREE.BufferGeometry;
+  frondBladeGeo: THREE.BufferGeometry;
+  dispose: () => void;
+}
+
 export function buildEnvironment(
   scene: THREE.Scene,
   maxAniso: number,
@@ -3454,6 +3488,7 @@ export function buildEnvironment(
     uSunDir: { value: THREE.Vector3 };
   };
   obstacles: DestructibleObstacle[];
+  treeAssets: TreeBreakAssets;
   sunHaloMat: THREE.SpriteMaterial;
   starsPoints: THREE.Points;
   starsMat: THREE.PointsMaterial;
@@ -3464,6 +3499,8 @@ export function buildEnvironment(
   const barkTex = createBarkTexture(maxAniso);
   const barkNorm = createBarkNormalMap(maxAniso);
   const foliageTex = createFoliageTexture(maxAniso);
+  const leafSprigTex = createLeafSprigTexture(maxAniso);
+  const heartwoodTex = createHeartwoodTexture(maxAniso);
   const palmFrondTex = createPalmFrondTexture(maxAniso);
   const rockTex = createRockTexture(maxAniso);
   const rockNorm = createRockNormalMap(maxAniso);
@@ -4146,6 +4183,283 @@ export function buildEnvironment(
   scene.add(palmTrunks);
   scene.add(palmCrowns);
 
+  // 3c. Species-Accurate Splintered Stump, Falling Upper Tree & Debris Assets
+  const heartwoodMat = new THREE.MeshStandardMaterial({
+    map: heartwoodTex,
+    color: 0xdab98e,
+    roughness: 0.96,
+    metalness: 0.0,
+  });
+  const leafSprigMat = new THREE.MeshStandardMaterial({
+    map: leafSprigTex,
+    alphaTest: 0.35,
+    side: THREE.DoubleSide,
+    color: 0xffffff,
+    roughness: 0.78,
+    metalness: 0.02,
+  });
+
+  const buildSplinterRing = (
+    count: number,
+    radius: number,
+    yBase: number,
+    dir: 1 | -1,
+    centerX = 0,
+    centerZ = 0,
+  ): THREE.BufferGeometry => {
+    const parts: THREE.BufferGeometry[] = [];
+    // Inner fractured core disc
+    const cap = new THREE.CylinderGeometry(
+      radius * 0.94,
+      radius * 0.98,
+      0.16,
+      8,
+    );
+    cap.translate(centerX, yBase + dir * 0.05, centerZ);
+    parts.push(cap.toNonIndexed());
+
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + ((i % 2) * 0.16);
+      const h = 0.42 + ((i * 37) % 10) * 0.075;
+      const w = Math.max(0.08, radius * 0.32);
+      const spike = new THREE.ConeGeometry(w, h, 4);
+      if (dir === -1) {
+        spike.rotateX(Math.PI);
+      }
+      spike.scale(0.65, 1, 1.3);
+      spike.rotateY(ang);
+      spike.rotateZ((Math.sin(i * 2.1) * 0.14) * dir);
+      spike.translate(
+        centerX + Math.cos(ang) * radius * 0.62,
+        yBase + dir * (h * 0.46),
+        centerZ + Math.sin(ang) * radius * 0.62,
+      );
+      parts.push(spike.toNonIndexed());
+    }
+    // Tall central jagged shard
+    const core = new THREE.ConeGeometry(radius * 0.48, 0.95, 5);
+    if (dir === -1) core.rotateX(Math.PI);
+    core.translate(centerX + radius * 0.1, yBase + dir * 0.45, centerZ - radius * 0.08);
+    parts.push(core.toNonIndexed());
+
+    return mergeGeometries(parts)!;
+  };
+
+  // Pine break assets (snap at y = 2.05)
+  const pineSnapY = 2.05;
+  const pineStumpParts: THREE.BufferGeometry[] = [];
+  const pRootFlare = new THREE.CylinderGeometry(0.42, 0.88, 1.4, 8);
+  pRootFlare.translate(0, 0.7, 0);
+  pineStumpParts.push(pRootFlare.toNonIndexed());
+  const pStumpBody = new THREE.CylinderGeometry(0.36, 0.44, 0.85, 8);
+  pStumpBody.translate(0, 1.66, 0);
+  pineStumpParts.push(pStumpBody.toNonIndexed());
+  const pineUpperTrunkParts: THREE.BufferGeometry[] = [];
+  const pUpperCyl = new THREE.CylinderGeometry(0.15, 0.36, 4.45, 8);
+  pUpperCyl.translate(0, 2.22, 0);
+  pineUpperTrunkParts.push(pUpperCyl.toNonIndexed());
+  for (const [bx, by, bz, rz] of [
+    [-0.45, 3.6 - pineSnapY, 0.15, 0.65],
+    [0.42, 4.7 - pineSnapY, -0.15, -0.62],
+  ]) {
+    const branch = new THREE.CylinderGeometry(0.06, 0.14, 1.45, 6);
+    branch.rotateZ(rz);
+    branch.translate(bx, by, bz);
+    pineUpperTrunkParts.push(branch.toNonIndexed());
+  }
+  const pineUpperCrown = pineGeo.crown.clone();
+  pineUpperCrown.translate(0, -pineSnapY, 0);
+
+  // Broadleaf break assets (snap at y = 2.15)
+  const broadSnapY = 2.15;
+  const broadStumpBody = new THREE.CylinderGeometry(0.56, 0.85, 2.25, 8);
+  broadStumpBody.translate(0, 1.12, 0);
+  const broadUpperParts: THREE.BufferGeometry[] = [];
+  const bUpperBase = new THREE.CylinderGeometry(0.44, 0.56, 1.15, 8);
+  bUpperBase.translate(0, 0.57, 0);
+  broadUpperParts.push(bUpperBase.toNonIndexed());
+  for (let i = 0; i < 3; i++) {
+    const a = (i * Math.PI * 2) / 3 + 0.3;
+    const limb = new THREE.CylinderGeometry(0.15, 0.3, 2.7, 6);
+    limb.translate(0, 1.35, 0);
+    limb.rotateZ(0.42);
+    limb.rotateY(a);
+    limb.translate(0, 2.7 - broadSnapY, 0);
+    broadUpperParts.push(limb.toNonIndexed());
+  }
+  const broadUpperCrown = broadGeo.crown.clone();
+  broadUpperCrown.translate(0, -broadSnapY, 0);
+
+  // Palm break assets (snap along curve at t = 0.36 -> y ~ 2.3)
+  const palmSnapCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0.28, 2.0, 0.08),
+    new THREE.Vector3(0.82, 4.2, 0.18),
+    new THREE.Vector3(1.32, 6.4, 0.25),
+  ]);
+  const palmSnapPt = palmSnapCurve.getPointAt(0.36);
+  const palmStumpCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0.14, 1.1, 0.04),
+    palmSnapPt.clone(),
+  ]);
+  const palmStumpGeo = new THREE.TubeGeometry(palmStumpCurve, 6, 0.38, 8, false);
+  const pStPos = palmStumpGeo.attributes.position;
+  for (let i = 0; i < pStPos.count; i++) {
+    const py = pStPos.getY(i);
+    const t = THREE.MathUtils.clamp(py / palmSnapPt.y, 0, 1);
+    const sp = palmStumpCurve.getPointAt(t);
+    const taper = 1.25 - t * 0.22 + Math.sin(py * 9.5) * 0.035;
+    pStPos.setX(i, sp.x + (pStPos.getX(i) - sp.x) * taper);
+    pStPos.setZ(i, sp.z + (pStPos.getZ(i) - sp.z) * taper);
+  }
+  palmStumpGeo.computeVertexNormals();
+
+  const palmUpperCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    palmSnapCurve.getPointAt(0.66).sub(palmSnapPt),
+    palmSnapCurve.getPointAt(1.0).sub(palmSnapPt),
+  ]);
+  const palmUpperGeo = new THREE.TubeGeometry(palmUpperCurve, 10, 0.34, 8, false);
+  const pUpPos = palmUpperGeo.attributes.position;
+  for (let i = 0; i < pUpPos.count; i++) {
+    const py = pUpPos.getY(i);
+    const t = THREE.MathUtils.clamp(py / (6.4 - palmSnapPt.y), 0, 1);
+    const sp = palmUpperCurve.getPointAt(t);
+    const taper = 1.0 - t * 0.44 + Math.sin((py + palmSnapPt.y) * 9.5) * 0.03;
+    pUpPos.setX(i, sp.x + (pUpPos.getX(i) - sp.x) * taper);
+    pUpPos.setZ(i, sp.z + (pUpPos.getZ(i) - sp.z) * taper);
+  }
+  palmUpperGeo.computeVertexNormals();
+  const palmUpperTrunkParts: THREE.BufferGeometry[] = [palmUpperGeo.toNonIndexed()];
+  for (const [cx, cy, cz] of [
+    [1.16, 6.22, 0.42],
+    [1.48, 6.2, 0.14],
+    [1.24, 6.18, 0.08],
+  ]) {
+    const nut = new THREE.SphereGeometry(0.24, 7, 6);
+    nut.translate(cx - palmSnapPt.x, cy - palmSnapPt.y, cz - palmSnapPt.z);
+    palmUpperTrunkParts.push(nut.toNonIndexed());
+  }
+  const palmUpperCrown = palmGeo.crown.clone();
+  palmUpperCrown.translate(-palmSnapPt.x, -palmSnapPt.y, -palmSnapPt.z);
+
+  // Tapered splintered shard geometry (pale split wood)
+  const splinterGeo = new THREE.ConeGeometry(0.14, 1.85, 4);
+  splinterGeo.scale(0.55, 1, 1.35);
+
+  // Curved bark strip geometry
+  const barkShardGeo = new THREE.CylinderGeometry(0.42, 0.45, 1.15, 5, 1, true, 0, Math.PI * 0.42);
+  barkShardGeo.translate(-0.22, 0, -0.22);
+
+  // Tapered broken branch twig geometry
+  const branchGeo = new THREE.CylinderGeometry(0.055, 0.115, 1.9, 6);
+
+  // Slightly arched double-sided botanical leaf sprig card
+  const leafSprigGeo = new THREE.PlaneGeometry(1.55, 1.55, 2, 2);
+  const lsPos = leafSprigGeo.attributes.position;
+  for (let i = 0; i < lsPos.count; i++) {
+    const lx = lsPos.getX(i);
+    const ly = lsPos.getY(i);
+    lsPos.setZ(i, -0.18 * (lx * lx + ly * ly * 0.5));
+  }
+  leafSprigGeo.computeVertexNormals();
+
+  // Single feathered arched palm frond blade for flying palm debris
+  const frondBladeGeo = new THREE.PlaneGeometry(1.35, 3.1, 2, 5);
+  frondBladeGeo.rotateX(-Math.PI / 2);
+  frondBladeGeo.translate(0, 0, 1.55);
+  const fbPos = frondBladeGeo.attributes.position;
+  for (let i = 0; i < fbPos.count; i++) {
+    const fx = fbPos.getX(i);
+    const fz = fbPos.getZ(i);
+    const s = THREE.MathUtils.clamp(fz / 3.1, 0, 1);
+    fbPos.setY(i, Math.sin(s * Math.PI * 0.72) * 0.52 - s * s * 0.95 - Math.abs(fx) * 0.16);
+  }
+  frondBladeGeo.computeVertexNormals();
+
+  const treeAssets: TreeBreakAssets = {
+    pine: {
+      snapX: 0,
+      snapY: pineSnapY,
+      snapZ: 0,
+      stumpTrunk: withTangents(mergeGeometries(pineStumpParts)!),
+      stumpSplinters: buildSplinterRing(7, 0.36, 2.02, 1),
+      upperTrunk: withTangents(mergeGeometries(pineUpperTrunkParts)!),
+      upperSplinters: buildSplinterRing(7, 0.35, 0.04, -1),
+      upperCrown: pineUpperCrown,
+      crownBaseHex: 0x4b874f,
+      trunkMat: barkMat,
+      crownMat: pineLeafMat,
+      tipHeight: 10.2 - pineSnapY,
+    },
+    broadleaf: {
+      snapX: 0,
+      snapY: broadSnapY,
+      snapZ: 0,
+      stumpTrunk: withTangents(broadStumpBody.toNonIndexed()),
+      stumpSplinters: buildSplinterRing(8, 0.55, 2.15, 1),
+      upperTrunk: withTangents(mergeGeometries(broadUpperParts)!),
+      upperSplinters: buildSplinterRing(8, 0.53, 0.04, -1),
+      upperCrown: broadUpperCrown,
+      crownBaseHex: 0x5d9444,
+      trunkMat: barkMat,
+      crownMat: broadLeafMat,
+      tipHeight: 8.6 - broadSnapY,
+    },
+    palm: {
+      snapX: palmSnapPt.x,
+      snapY: palmSnapPt.y,
+      snapZ: palmSnapPt.z,
+      stumpTrunk: withTangents(palmStumpGeo.toNonIndexed()),
+      stumpSplinters: buildSplinterRing(
+        7,
+        0.34,
+        palmSnapPt.y - 0.04,
+        1,
+        palmSnapPt.x,
+        palmSnapPt.z,
+      ),
+      upperTrunk: withTangents(mergeGeometries(palmUpperTrunkParts)!),
+      upperSplinters: buildSplinterRing(7, 0.33, 0.04, -1),
+      upperCrown: palmUpperCrown,
+      crownBaseHex: 0x6ea641,
+      trunkMat: palmTrunkMat,
+      crownMat: palmCrownMat,
+      tipHeight: 7.4 - palmSnapPt.y,
+    },
+    heartwoodMat,
+    barkMat,
+    palmTrunkMat,
+    leafSprigMat,
+    palmFrondMat: palmCrownMat,
+    splinterGeo,
+    barkShardGeo,
+    branchGeo,
+    leafSprigGeo,
+    frondBladeGeo,
+    dispose: () => {
+      for (const sp of [
+        treeAssets.pine,
+        treeAssets.broadleaf,
+        treeAssets.palm,
+      ]) {
+        sp.stumpTrunk.dispose();
+        sp.stumpSplinters.dispose();
+        sp.upperTrunk.dispose();
+        sp.upperSplinters.dispose();
+        sp.upperCrown.dispose();
+      }
+      splinterGeo.dispose();
+      barkShardGeo.dispose();
+      branchGeo.dispose();
+      leafSprigGeo.dispose();
+      frondBladeGeo.dispose();
+      heartwoodMat.dispose();
+      leafSprigMat.dispose();
+    },
+  };
+
   // 4. Instanced Striated Volcanic Basalt Sea-Cliff Boulders & Shoreline Rocks
   const rockCount = 260;
   const rawRockGeo = new THREE.DodecahedronGeometry(3.2, 1);
@@ -4281,6 +4595,7 @@ export function buildEnvironment(
     oceanUniforms,
     oceanEnvUniforms,
     obstacles,
+    treeAssets,
     sunHaloMat,
     starsPoints,
     starsMat,

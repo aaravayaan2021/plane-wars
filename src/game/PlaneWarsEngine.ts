@@ -1,11 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import {
-  AircraftSpec,
-  DEFAULT_AIRCRAFT_ID,
-  getAircraftSpec,
-} from './aircraftCatalog';
+import { DEFAULT_AIRCRAFT_ID, getAircraftSpec } from './aircraftCatalog';
 import { SoundEngine } from './audio';
 import {
   AirbaseRig,
@@ -19,6 +15,7 @@ import {
   groundHeightAt,
   PLATEAU_Y,
   PlayerJetRig,
+  TreeBreakAssets,
 } from './models';
 import {
   ClientToServerMsg,
@@ -185,6 +182,31 @@ interface DebrisChunk {
   life: number;
   maxLife: number;
   baseScale: THREE.Vector3;
+  gravity: number;
+  drag: number;
+  bounce: number;
+  flutterPhase: number;
+  flutterAmp: number;
+  groundOffset: number;
+}
+
+interface FallingTree {
+  group: THREE.Group;
+  axis: THREE.Vector3;
+  angle: number;
+  angVel: number;
+  vel: THREE.Vector3;
+  groundHit: boolean;
+  bounceCount: number;
+  restTime: number;
+  age: number;
+  tipHeight: number;
+  species: 'pine' | 'broadleaf' | 'palm';
+  baseScale: THREE.Vector3;
+  baseQuat: THREE.Quaternion;
+  pivotQuat: THREE.Quaternion;
+  crownMat?: THREE.MeshStandardMaterial;
+  settleAngle: number;
 }
 
 // Pre-allocated scratch math helpers (zero per-frame GC churn)
@@ -288,7 +310,6 @@ export class PlaneWarsEngine {
   private maxPlayerHp = 900;
   private aircraftClass: AircraftClass = DEFAULT_AIRCRAFT_ID;
   private builtAircraftClass: AircraftClass = DEFAULT_AIRCRAFT_ID;
-  private currentSpec: AircraftSpec = getAircraftSpec(DEFAULT_AIRCRAFT_ID);
 
   private bullets = 120;
   private maxBullets = 120;
@@ -303,9 +324,6 @@ export class PlaneWarsEngine {
   private activeTopSpeed = 92;
   private activeTurnRate = 1.95;
   private muzzleDamage = 26;
-  private abilityCooldown = 0;
-  private abilityMaxCooldown = 17;
-  private abilityActiveTimer = 0;
 
   private minigunFireTimer = 0;
   private muzzleFlashTimer = 0;
@@ -399,23 +417,16 @@ export class PlaneWarsEngine {
     roughness: 0.36,
     metalness: 0.72,
   });
+  private treeAssets!: TreeBreakAssets;
+  private pineSprigMat!: THREE.MeshStandardMaterial;
+  private broadSprigMat!: THREE.MeshStandardMaterial;
+  private treeStumps: THREE.Group[] = [];
+  private fallingTrees: FallingTree[] = [];
   private rockDebrisGeo = new THREE.DodecahedronGeometry(0.95, 0);
-  private woodDebrisGeo = new THREE.BoxGeometry(0.36, 1.45, 0.34);
-  private leafDebrisGeo = new THREE.IcosahedronGeometry(0.9, 0);
   private rockDebrisMat = new THREE.MeshStandardMaterial({
     color: 0x626970,
     roughness: 0.9,
     metalness: 0.06,
-  });
-  private woodDebrisMat = new THREE.MeshStandardMaterial({
-    color: 0x563b24,
-    roughness: 0.94,
-    metalness: 0.02,
-  });
-  private leafDebrisMat = new THREE.MeshStandardMaterial({
-    color: 0x346a31,
-    roughness: 0.86,
-    metalness: 0.02,
   });
 
   private static createMk82BombGeometry(): THREE.BufferGeometry {
@@ -580,6 +591,11 @@ export class PlaneWarsEngine {
     this.oceanUniforms = env.oceanUniforms;
     this.oceanEnvUniforms = env.oceanEnvUniforms;
     this.obstacles = env.obstacles;
+    this.treeAssets = env.treeAssets;
+    this.pineSprigMat = this.treeAssets.leafSprigMat.clone();
+    this.pineSprigMat.color.setHex(0x4f8e52);
+    this.broadSprigMat = this.treeAssets.leafSprigMat.clone();
+    this.broadSprigMat.color.setHex(0x74ae54);
     this.sunHaloMat = env.sunHaloMat;
     this.starsMat = env.starsMat;
 
@@ -677,8 +693,6 @@ export class PlaneWarsEngine {
         this.triggerBarrelRoll(1);
       } else if (e.code === 'KeyD') {
         this.triggerBarrelRoll(-1);
-      } else if (e.code === 'KeyE') {
-        this.tryTriggerAbility();
       }
     }
 
@@ -770,16 +784,8 @@ export class PlaneWarsEngine {
     }
   }
 
-  public triggerAbility(): void {
-    if (this.phase === 'playing') {
-      this.tryTriggerAbility();
-      this.emitHud();
-    }
-  }
-
   public previewAircraft(aircraftClass: AircraftClass): void {
     this.aircraftClass = aircraftClass;
-    this.currentSpec = getAircraftSpec(aircraftClass);
     if (aircraftClass !== this.builtAircraftClass) {
       const prevPos = this.playerRig.root.position.clone();
       const prevRot = this.playerRig.root.rotation.clone();
@@ -815,8 +821,6 @@ export class PlaneWarsEngine {
         this.triggerBarrelRoll(1);
       } else if (code === 'KeyD') {
         this.triggerBarrelRoll(-1);
-      } else if (code === 'KeyE') {
-        this.tryTriggerAbility();
       }
     }
   }
@@ -1051,7 +1055,6 @@ export class PlaneWarsEngine {
     this.mode = mode;
     this.aircraftClass = aircraftClass;
     const spec = getAircraftSpec(aircraftClass);
-    this.currentSpec = spec;
     this.maxPlayerHp = spec.maxHp;
     this.maxBullets = spec.maxBullets;
     this.maxMissiles = spec.maxMissiles;
@@ -1060,9 +1063,6 @@ export class PlaneWarsEngine {
     this.activeTopSpeed = spec.topSpeed;
     this.activeTurnRate = spec.turnRate;
     this.muzzleDamage = spec.gunDamage;
-    this.abilityMaxCooldown = spec.abilityCooldownSec;
-    this.abilityCooldown = 0;
-    this.abilityActiveTimer = 0;
     this.playerHp = this.maxPlayerHp;
     this.bullets = this.maxBullets;
     this.missiles = this.maxMissiles;
@@ -1824,6 +1824,17 @@ export class PlaneWarsEngine {
     }
     this.debris = [];
 
+    for (const s of this.treeStumps) {
+      this.scene.remove(s);
+    }
+    this.treeStumps = [];
+
+    for (const ft of this.fallingTrees) {
+      this.scene.remove(ft.group);
+      ft.crownMat?.dispose();
+    }
+    this.fallingTrees = [];
+
     const restoredMeshes = new Set<THREE.InstancedMesh>();
     for (const obs of this.obstacles) {
       if (obs.broken) {
@@ -2064,12 +2075,8 @@ export class PlaneWarsEngine {
 
   private tryFireMinigun(): void {
     if (this.mode === 'multiplayer' && !this.mpAlive) return;
-    const rapidActive =
-      this.abilityActiveTimer > 0 && this.currentSpec.abilityKind === 'rapid_cannon';
-    if (!rapidActive && this.bullets <= 0) return;
-    if (!rapidActive) {
-      this.bullets--;
-    }
+    if (this.bullets <= 0) return;
+    this.bullets--;
     this.shotsFired++;
     this.muzzleFlashTimer = 0.055;
     this.sound.playMinigunShot();
@@ -2121,7 +2128,6 @@ export class PlaneWarsEngine {
     mesh.quaternion.setFromUnitVectors(_minusZ, _v2);
     this.scene.add(mesh);
 
-    const dmg = rapidActive ? Math.round(this.muzzleDamage * 1.35) : this.muzzleDamage;
     this.bulletPool.push({
       mesh,
       pos: _v1.clone(),
@@ -2129,7 +2135,7 @@ export class PlaneWarsEngine {
       life: 0.95,
       fromEnemy: false,
       byPlayer: true,
-      damage: dmg,
+      damage: this.muzzleDamage,
       visualOnly: this.mode === 'multiplayer',
     });
   }
@@ -2256,163 +2262,6 @@ export class PlaneWarsEngine {
         type: 'deploy_flare',
         flares: netFlares,
       });
-    }
-  }
-
-  private tryTriggerAbility(): void {
-    if (this.phase !== 'playing') return;
-    if (this.mode === 'multiplayer' && !this.mpAlive) return;
-    if (this.abilityCooldown > 0) return;
-
-    const spec = this.currentSpec;
-    this.abilityCooldown = spec.abilityCooldownSec;
-    this.abilityMaxCooldown = spec.abilityCooldownSec;
-    this.abilityActiveTimer = spec.abilityDurationSec;
-
-    if (spec.abilityKind === 'afterburner_surge') {
-      this.sound.playSonicBoom();
-      this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.35);
-      this.rearmNotice = `${spec.abilityName} Active`;
-      this.rearmNoticeTimer = 2.2;
-      if (this.mode === 'multiplayer') {
-        this.sendNet({ type: 'use_ability' });
-      }
-      return;
-    }
-
-    if (spec.abilityKind === 'stealth_cloak') {
-      this.sound.playFlarePop();
-      for (const m of this.activeMissiles) {
-        if (m.fromEnemy && m.enemyTargetKind === 'player') {
-          m.locked = false;
-        }
-      }
-      this.rearmNotice = `${spec.abilityName} Active · Locks Broken & 50% Armor`;
-      this.rearmNoticeTimer = 2.4;
-      if (this.mode === 'multiplayer') {
-        this.sendNet({ type: 'use_ability' });
-      }
-      return;
-    }
-
-    if (spec.abilityKind === 'rapid_cannon') {
-      this.sound.playResupply();
-      this.rearmNotice = `${spec.abilityName} Active · 2x Fire Rate`;
-      this.rearmNoticeTimer = 2.2;
-      if (this.mode === 'multiplayer') {
-        this.sendNet({ type: 'use_ability' });
-      }
-      return;
-    }
-
-    if (spec.abilityKind === 'airframe_repair') {
-      this.sound.playResupply();
-      const heal = Math.round(this.maxPlayerHp * 0.28);
-      this.playerHp = Math.min(this.maxPlayerHp, this.playerHp + heal);
-      this.bullets = Math.min(this.maxBullets, this.bullets + 30);
-      this.missiles = Math.min(this.maxMissiles, this.missiles + 1);
-      this.syncWingMissiles();
-      this.rearmNotice = `${spec.abilityName} · +${heal} HP · +30 Rounds · +1 Missile`;
-      this.rearmNoticeTimer = 2.4;
-      if (this.mode === 'multiplayer') {
-        this.sendNet({ type: 'use_ability' });
-      }
-      return;
-    }
-
-    if (spec.abilityKind === 'flare_storm') {
-      this.sound.playFlarePop();
-      this.flares = Math.min(this.maxFlares, this.flares + 30);
-      this.getPlayerQuaternion(_quat);
-      for (let i = 0; i < 8; i++) {
-        const ang = (i / 8) * Math.PI * 2;
-        _v1.set(Math.cos(ang) * 1.6, -0.35, 2.1).applyQuaternion(_quat).add(this.playerPos);
-        _v2.set(Math.cos(ang) * 20, -3 - (i % 3) * 2, Math.sin(ang) * 20);
-        const mesh = new THREE.Mesh(this.flareGeo, this.flareMat);
-        mesh.position.copy(_v1);
-        this.scene.add(mesh);
-        this.activeFlares.push({
-          mesh,
-          pos: _v1.clone(),
-          vel: _v2.clone(),
-          life: 3.1,
-          smokeTimer: 0,
-        });
-        this.spawnSmokeTrail(_v1, 0xfef08a, 1.8);
-      }
-      this.rearmNotice = `${spec.abilityName} · 8 Flares Deployed (+30 Stored)`;
-      this.rearmNoticeTimer = 2.2;
-      if (this.mode === 'multiplayer') {
-        this.sendNet({ type: 'use_ability' });
-      }
-      return;
-    }
-
-    if (spec.abilityKind === 'missile_salvo') {
-      this.sound.playMissileLaunch();
-      this.getPlayerQuaternion(_quat);
-      _forward.copy(_minusZ).applyQuaternion(_quat).normalize();
-      _v1.set(0, -0.5, -0.6).applyQuaternion(_quat).add(this.playerPos);
-
-      if (this.mode === 'multiplayer') {
-        this.sendNet({
-          type: 'use_ability',
-          ox: _v1.x,
-          oy: _v1.y,
-          oz: _v1.z,
-          dx: _forward.x,
-          dy: _forward.y,
-          dz: _forward.z,
-          targetId: this.lockedRemotePlayerId,
-        });
-      } else {
-        const sortedForwardTargets = this.enemies
-          .map((e) => {
-            _v2.copy(e.pos).sub(this.playerPos);
-            const dist = _v2.length();
-            const dot = dist > 0.01 ? _v2.divideScalar(dist).dot(_forward) : 1;
-            return { enemy: e, dist, dot };
-          })
-          .filter((entry) => entry.dist < 560 && entry.dot > 0.45)
-          .sort((a, b) => a.dist - b.dist);
-
-        const spreads = [-0.14, 0, 0.14];
-        spreads.forEach((spreadYaw, idx) => {
-          const { root, flame } = buildMissileProjectile();
-          const spawnPos = _v1.clone();
-          spawnPos.x += Math.cos(this.playerHeading) * (idx - 1) * 1.4;
-          spawnPos.z -= Math.sin(this.playerHeading) * (idx - 1) * 1.4;
-          root.position.copy(spawnPos);
-
-          const chosenTarget =
-            idx === 1 && this.lockedTargetId !== null
-              ? this.lockedTargetId
-              : sortedForwardTargets[idx % Math.max(1, sortedForwardTargets.length)]?.enemy.id ??
-                this.lockedTargetId;
-
-          const launchDir = _forward.clone().applyAxisAngle(
-            new THREE.Vector3(0, 1, 0),
-            spreadYaw,
-          );
-          root.quaternion.setFromUnitVectors(_minusZ, launchDir);
-          this.scene.add(root);
-
-          this.activeMissiles.push({
-            mesh: root,
-            flame,
-            pos: spawnPos,
-            vel: launchDir.multiplyScalar(155),
-            targetId: chosenTarget,
-            locked: chosenTarget !== null,
-            byPlayer: true,
-            fromEnemy: false,
-            life: 5.5,
-            speed: 175,
-          });
-        });
-      }
-      this.rearmNotice = `${spec.abilityName} · 3-Missile Barrage Launched`;
-      this.rearmNoticeTimer = 2.2;
     }
   }
 
@@ -2722,19 +2571,9 @@ export class PlaneWarsEngine {
     }
     this.playerRig.root.visible = true;
 
-    if (this.abilityCooldown > 0) {
-      this.abilityCooldown = Math.max(0, this.abilityCooldown - dt);
-    }
-    if (this.abilityActiveTimer > 0) {
-      this.abilityActiveTimer = Math.max(0, this.abilityActiveTimer - dt);
-    }
     if (this.playerRig.propeller) {
       this.playerRig.propeller.rotation.z += dt * 45;
     }
-
-    const surgeActive =
-      this.abilityActiveTimer > 0 &&
-      this.currentSpec.abilityKind === 'afterburner_surge';
 
     const up = Boolean(this.keys['ArrowUp']);
     const down = Boolean(this.keys['ArrowDown']);
@@ -2746,8 +2585,7 @@ export class PlaneWarsEngine {
     // Steering Left / Right (yaw + banking roll; computer keys unchanged, tablet stick analog)
     const keyTurn = (left ? 1 : 0) - (right ? 1 : 0);
     const turnInput = keyTurn !== 0 ? keyTurn : this.joyTurn;
-    const effectiveTurnRate = this.activeTurnRate * (surgeActive ? 1.38 : 1);
-    this.playerHeading += turnInput * effectiveTurnRate * dt;
+    this.playerHeading += turnInput * this.activeTurnRate * dt;
     const targetBankRoll = turnInput * 0.68;
     this.playerBankRoll = THREE.MathUtils.damp(
       this.playerBankRoll,
@@ -2806,23 +2644,27 @@ export class PlaneWarsEngine {
     }
     this.playerRoll = this.playerBankRoll + barrelRollAngle;
 
-    // Forwards (ArrowUp / Stick Up) / Back (ArrowDown / Stick Down)
+    // Forwards (ArrowUp / Stick Up) / Airbrake (ArrowDown / Stick Down — forward flight only)
     const keyThrust = (up ? 1 : 0) - (down ? 1 : 0);
     const thrustInput = keyThrust !== 0 ? keyThrust : this.joyThrust;
-    const isAfterburner = thrustInput > 0.25 || surgeActive;
-    const isAirbrake = thrustInput < -0.25 && !surgeActive;
-    const maxSpeed = this.activeTopSpeed * (surgeActive ? 1.25 : 1);
-    let targetSpeed = surgeActive ? maxSpeed : 24; // Smooth combat cruise when idle
+    const isAfterburner = thrustInput > 0.25;
+    const isAirbrake = thrustInput < -0.25;
+    const minSpeed = 10;
+    const maxSpeed = this.activeTopSpeed;
+    let targetSpeed = 24; // Smooth combat cruise when idle
     let targetPitch = 0;
     if (thrustInput > 0.08) {
       targetSpeed = 24 + (maxSpeed - 24) * thrustInput;
       targetPitch = -0.05 * thrustInput;
-    } else if (thrustInput < -0.08 && !surgeActive) {
-      targetSpeed = 24 + (-30 - 24) * Math.abs(thrustInput);
+    } else if (thrustInput < -0.08) {
+      targetSpeed = 24 + (minSpeed - 24) * Math.abs(thrustInput);
       targetPitch = 0.06 * Math.abs(thrustInput);
     }
-    this.playerSpeed = THREE.MathUtils.damp(this.playerSpeed, targetSpeed, 5.2, dt);
-    this.playerMach = Math.max(0, (Math.max(0, this.playerSpeed) * 8.4) / 661);
+    this.playerSpeed = Math.max(
+      minSpeed,
+      THREE.MathUtils.damp(this.playerSpeed, targetSpeed, 5.2, dt),
+    );
+    this.playerMach = Math.max(0, (this.playerSpeed * 8.4) / 661);
 
     // Sonic boom trigger when punching through Mach 1.0
     if (!this.wasSupersonic && this.playerMach >= 1.0) {
@@ -2959,16 +2801,14 @@ export class PlaneWarsEngine {
       this.playerRig.vaporCone.visible = false;
     }
 
-    // Minigun firing (Space — ZERO cooldown, 22 rounds/sec, 41 rounds/sec during rapid_cannon!)
-    const rapidActive =
-      this.abilityActiveTimer > 0 && this.currentSpec.abilityKind === 'rapid_cannon';
+    // Minigun firing (Space — ZERO cooldown, 22 rounds/sec)
     if (this.keys['Space']) {
       this.minigunFireTimer -= dt;
       if (this.minigunFireTimer <= 0) {
         this.tryFireMinigun();
-        this.minigunFireTimer = rapidActive ? 0.024 : 0.045;
+        this.minigunFireTimer = 0.045;
       }
-      this.playerRig.minigunBarrels.rotation.z += dt * (rapidActive ? 62 : 38);
+      this.playerRig.minigunBarrels.rotation.z += dt * 38;
     } else {
       this.minigunFireTimer = 0;
     }
@@ -4073,11 +3913,7 @@ export class PlaneWarsEngine {
   }
 
   private damagePlayer(dmg: number): void {
-    const cloakActive =
-      this.abilityActiveTimer > 0 &&
-      this.currentSpec.abilityKind === 'stealth_cloak';
-    const effectiveDmg = cloakActive ? Math.max(1, Math.round(dmg * 0.5)) : dmg;
-    this.playerHp = Math.max(0, this.playerHp - effectiveDmg);
+    this.playerHp = Math.max(0, this.playerHp - dmg);
     this.playerDamagedTimer = 0.38;
     this.hitFlashTimer = 0.3;
     this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.55);
@@ -4135,106 +3971,391 @@ export class PlaneWarsEngine {
     );
     _v1.set(obs.x, impactY, obs.z);
 
-    // Spawn dust / leaf burst clouds
-    const dustColor = obs.kind === 'rock' ? 0x94a3b8 : 0x5c7a45;
-    const puffCount = this.isSoftwareGl ? 3 : 6;
-    for (let i = 0; i < puffCount; i++) {
-      _v2.set(
-        obs.x + (Math.random() - 0.5) * 3.5,
-        impactY + (Math.random() - 0.3) * 2.8,
-        obs.z + (Math.random() - 0.5) * 3.5,
-      );
-      this.spawnSmokeTrail(_v2, dustColor, obs.kind === 'rock' ? 2.8 : 2.3);
+    // Compute horizontal direction of the impact (jet forward or outward from missile)
+    let dirX = -Math.sin(this.playerHeading);
+    let dirZ = -Math.cos(this.playerHeading);
+    if (!fromPlayer) {
+      const randAng = Math.random() * Math.PI * 2;
+      dirX = Math.cos(randAng);
+      dirZ = Math.sin(randAng);
     }
+    const impactSpeed = fromPlayer ? this.playerSpeed : 42;
+    const fwdX = fromPlayer ? dirX * impactSpeed * 0.45 : dirX * 14;
+    const fwdZ = fromPlayer ? dirZ * impactSpeed * 0.45 : dirZ * 14;
 
-    // Inherit partial jet momentum so broken shards blast forward & outward
-    const fwdX = fromPlayer
-      ? -Math.sin(this.playerHeading) * this.playerSpeed * 0.42
-      : 0;
-    const fwdZ = fromPlayer
-      ? -Math.cos(this.playerHeading) * this.playerSpeed * 0.42
-      : 0;
-    const chunkCount = this.isSoftwareGl ? 7 : 14;
+    if (obs.kind === 'rock') {
+      // Spawn dust burst clouds for shattered boulders
+      const puffCount = this.isSoftwareGl ? 3 : 6;
+      for (let i = 0; i < puffCount; i++) {
+        _v2.set(
+          obs.x + (Math.random() - 0.5) * 3.5,
+          impactY + (Math.random() - 0.3) * 2.8,
+          obs.z + (Math.random() - 0.5) * 3.5,
+        );
+        this.spawnSmokeTrail(_v2, 0x94a3b8, 2.8);
+      }
 
-    for (let i = 0; i < chunkCount; i++) {
-      let geo: THREE.BufferGeometry;
-      let mat: THREE.Material;
-      const baseScale = new THREE.Vector3();
-
-      if (obs.kind === 'rock') {
-        geo = this.rockDebrisGeo;
-        mat = this.rockDebrisMat;
+      const chunkCount = this.isSoftwareGl ? 7 : 14;
+      for (let i = 0; i < chunkCount; i++) {
         const s = 0.55 + Math.random() * 0.95;
-        baseScale.set(
+        const baseScale = new THREE.Vector3(
           s * (0.75 + Math.random() * 0.65),
           s * (0.65 + Math.random() * 0.55),
           s * (0.75 + Math.random() * 0.65),
         );
-      } else if (i % 2 === 0) {
-        geo = this.woodDebrisGeo;
-        mat = this.woodDebrisMat;
-        baseScale.set(
-          0.7 + Math.random() * 0.7,
-          0.8 + Math.random() * 1.15,
-          0.7 + Math.random() * 0.7,
+        const mesh = new THREE.Mesh(this.rockDebrisGeo, this.rockDebrisMat);
+        mesh.position.set(
+          obs.x + (Math.random() - 0.5) * obs.radius * 0.9,
+          impactY + (Math.random() - 0.4) * 2.2,
+          obs.z + (Math.random() - 0.5) * obs.radius * 0.9,
         );
-      } else {
-        geo = this.leafDebrisGeo;
-        mat = this.leafDebrisMat;
-        const s = 0.65 + Math.random() * 0.95;
-        baseScale.set(s * 1.15, s * 0.8, s * 1.15);
+        mesh.rotation.set(
+          Math.random() * Math.PI,
+          Math.random() * Math.PI,
+          Math.random() * Math.PI,
+        );
+        mesh.scale.copy(baseScale);
+        this.scene.add(mesh);
+
+        const angle = Math.random() * Math.PI * 2;
+        const radialSpeed = 10 + Math.random() * 20;
+        this.debris.push({
+          mesh,
+          vel: new THREE.Vector3(
+            fwdX + Math.cos(angle) * radialSpeed,
+            8 + Math.random() * 18,
+            fwdZ + Math.sin(angle) * radialSpeed,
+          ),
+          angVel: new THREE.Vector3(
+            (Math.random() - 0.5) * 11,
+            (Math.random() - 0.5) * 11,
+            (Math.random() - 0.5) * 11,
+          ),
+          life: 0,
+          maxLife: 1.55 + Math.random() * 0.85,
+          baseScale,
+          gravity: 38,
+          drag: 0.35,
+          bounce: 0.25,
+          flutterPhase: 0,
+          flutterAmp: 0,
+          groundOffset: 0.45,
+        });
       }
 
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(
-        obs.x + (Math.random() - 0.5) * obs.radius * 0.9,
-        impactY + (Math.random() - 0.4) * 2.2,
-        obs.z + (Math.random() - 0.5) * obs.radius * 0.9,
-      );
-      mesh.rotation.set(
-        Math.random() * Math.PI,
-        Math.random() * Math.PI,
-        Math.random() * Math.PI,
-      );
-      mesh.scale.copy(baseScale);
-      this.scene.add(mesh);
+      if (fromPlayer) {
+        this.sound.playExplosion(0.8);
+        this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.68);
+        if (this.mode !== 'multiplayer') {
+          const dmg = 95;
+          this.killFeed = `Crashed into Boulder — Rock Shattered (-${dmg} HP)`;
+          this.killFeedTimer = 1.9;
+          this.damagePlayer(dmg);
+        }
+      }
+      return;
+    }
 
-      const angle = Math.random() * Math.PI * 2;
-      const radialSpeed = 10 + Math.random() * 20;
+    // === REALISTIC TREE BREAKING (Persistent Stump + Toppling Trunk + Splinters & Leaves) ===
+    const species = obs.species === 'broadleaf' || obs.species === 'palm' ? obs.species : 'pine';
+    const sp = this.treeAssets[species];
+
+    // Decompose original tree instance matrix so stump & toppling trunk match exact placement
+    const basePos = new THREE.Vector3();
+    const baseQuat = new THREE.Quaternion();
+    const baseScale = new THREE.Vector3();
+    obs.origMatrix.decompose(basePos, baseQuat, baseScale);
+
+    // Match individual tree crown tint (from instanceColor)
+    const crownTint = new THREE.Color(sp.crownBaseHex);
+    const instColor = new THREE.Color();
+    const crownMesh = obs.meshes[1];
+    if (crownMesh && crownMesh.instanceColor) {
+      crownMesh.getColorAt(obs.instanceIndex, instColor);
+      crownTint.multiply(instColor);
+    }
+
+    // 1. Leave behind a rooted jagged splintered stump
+    const stumpGroup = new THREE.Group();
+    stumpGroup.position.copy(basePos);
+    stumpGroup.quaternion.copy(baseQuat);
+    stumpGroup.scale.copy(baseScale);
+    const stumpBark = new THREE.Mesh(sp.stumpTrunk, sp.trunkMat);
+    const stumpCore = new THREE.Mesh(sp.stumpSplinters, this.treeAssets.heartwoodMat);
+    stumpGroup.add(stumpBark, stumpCore);
+    this.scene.add(stumpGroup);
+    this.treeStumps.push(stumpGroup);
+    if (this.treeStumps.length > 75) {
+      const oldest = this.treeStumps.shift()!;
+      this.scene.remove(oldest);
+    }
+
+    // 2. Spawn the snapped upper trunk + canopy hinging & toppling in the impact direction
+    const snapLocal = new THREE.Vector3(sp.snapX, sp.snapY, sp.snapZ)
+      .multiply(baseScale)
+      .applyQuaternion(baseQuat)
+      .add(basePos);
+
+    const upperGroup = new THREE.Group();
+    upperGroup.position.copy(snapLocal);
+    upperGroup.quaternion.copy(baseQuat);
+    upperGroup.scale.copy(baseScale);
+    const upperBark = new THREE.Mesh(sp.upperTrunk, sp.trunkMat);
+    const upperCore = new THREE.Mesh(sp.upperSplinters, this.treeAssets.heartwoodMat);
+    const clonedCrownMat = sp.crownMat.clone();
+    clonedCrownMat.color.copy(crownTint);
+    const upperCrown = new THREE.Mesh(sp.upperCrown, clonedCrownMat);
+    upperCrown.castShadow = !this.isSoftwareGl;
+    upperGroup.add(upperBark, upperCore, upperCrown);
+    this.scene.add(upperGroup);
+
+    // Rotation axis perpendicular to impact direction (world Y x impactDir tilts trunk forward)
+    const fallAxis = new THREE.Vector3(dirZ, 0, -dirX).normalize();
+    if (fallAxis.lengthSq() < 0.001) fallAxis.set(1, 0, 0);
+
+    // Gentle forward/side kick so the trunk snaps slightly off the stump as it falls
+    const kickSpeed = fromPlayer
+      ? THREE.MathUtils.clamp(impactSpeed * 0.16, 4.5, 11.5)
+      : 6.5;
+
+    this.fallingTrees.push({
+      group: upperGroup,
+      axis: fallAxis,
+      angle: 0.05,
+      angVel: fromPlayer ? 1.55 + Math.min(1.8, impactSpeed * 0.022) : 1.35,
+      vel: new THREE.Vector3(dirX * kickSpeed, 3.2 + Math.random() * 2.4, dirZ * kickSpeed),
+      groundHit: false,
+      bounceCount: 0,
+      restTime: 0,
+      age: 0,
+      tipHeight: sp.tipHeight * baseScale.y,
+      species,
+      baseScale: baseScale.clone(),
+      baseQuat: baseQuat.clone(),
+      pivotQuat: new THREE.Quaternion(),
+      crownMat: clonedCrownMat,
+      settleAngle: Math.PI * 0.5 + (Math.random() - 0.5) * 0.08,
+    });
+    if (this.fallingTrees.length > 36) {
+      const oldest = this.fallingTrees.shift()!;
+      this.scene.remove(oldest.group);
+      oldest.crownMat?.dispose();
+    }
+
+    // 3. Sawdust, wood-chip haze & crushed leaf mist burst right at the snap plane
+    const puffCount = this.isSoftwareGl ? 4 : 8;
+    for (let i = 0; i < puffCount; i++) {
+      const isSawdust = i < Math.ceil(puffCount * 0.5);
+      _v2.set(
+        snapLocal.x + (Math.random() - 0.5) * 2.4 + dirX * (i * 0.35),
+        snapLocal.y + (Math.random() - 0.25) * (isSawdust ? 1.6 : 4.2),
+        snapLocal.z + (Math.random() - 0.5) * 2.4 + dirZ * (i * 0.35),
+      );
+      this.spawnSmokeTrail(
+        _v2,
+        isSawdust ? 0xd2b48c : crownTint.getHex(),
+        isSawdust ? 2.1 : 2.9,
+      );
+    }
+
+    // 4. Species-accurate debris: pale heartwood splinters, bark strips, branches & fluttering foliage/fronds
+    const sprigMat = species === 'pine' ? this.pineSprigMat : this.broadSprigMat;
+    const splinterCount = this.isSoftwareGl ? 4 : 8;
+    const barkCount = this.isSoftwareGl ? 3 : 6;
+    const branchCount = this.isSoftwareGl ? 2 : 4;
+    const leafCount = this.isSoftwareGl ? 7 : 15;
+
+    const addDebris = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      pos: THREE.Vector3,
+      scale: THREE.Vector3,
+      vel: THREE.Vector3,
+      angVel: THREE.Vector3,
+      gravity: number,
+      drag: number,
+      bounce: number,
+      maxLife: number,
+      flutterAmp: number,
+      groundOffset: number,
+    ) => {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.copy(pos);
+      mesh.rotation.set(
+        Math.random() * Math.PI * 2,
+        Math.random() * Math.PI * 2,
+        Math.random() * Math.PI * 2,
+      );
+      mesh.scale.copy(scale);
+      this.scene.add(mesh);
       this.debris.push({
         mesh,
-        vel: new THREE.Vector3(
-          fwdX + Math.cos(angle) * radialSpeed,
-          8 + Math.random() * 18,
-          fwdZ + Math.sin(angle) * radialSpeed,
-        ),
-        angVel: new THREE.Vector3(
-          (Math.random() - 0.5) * 11,
-          (Math.random() - 0.5) * 11,
-          (Math.random() - 0.5) * 11,
-        ),
+        vel,
+        angVel,
         life: 0,
-        maxLife: 1.55 + Math.random() * 0.85,
-        baseScale,
+        maxLife,
+        baseScale: scale,
+        gravity,
+        drag,
+        bounce,
+        flutterPhase: Math.random() * Math.PI * 2,
+        flutterAmp,
+        groundOffset,
       });
+    };
+
+    // Pale fresh heartwood splinters blasting from the snapped trunk
+    for (let i = 0; i < splinterCount; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 8 + Math.random() * 19;
+      const s = 0.65 + Math.random() * 0.9;
+      addDebris(
+        this.treeAssets.splinterGeo,
+        this.treeAssets.heartwoodMat,
+        new THREE.Vector3(
+          snapLocal.x + (Math.random() - 0.5) * 1.1,
+          snapLocal.y + (Math.random() - 0.3) * 1.6,
+          snapLocal.z + (Math.random() - 0.5) * 1.1,
+        ),
+        new THREE.Vector3(s, s * (0.8 + Math.random() * 0.9), s),
+        new THREE.Vector3(
+          fwdX * 0.85 + Math.cos(ang) * spd,
+          7 + Math.random() * 16,
+          fwdZ * 0.85 + Math.sin(ang) * spd,
+        ),
+        new THREE.Vector3(
+          (Math.random() - 0.5) * 16,
+          (Math.random() - 0.5) * 14,
+          (Math.random() - 0.5) * 16,
+        ),
+        36,
+        0.55,
+        0.2,
+        2.1 + Math.random() * 1.2,
+        0,
+        0.22,
+      );
+    }
+
+    // Furrowed outer bark strips peeling outward from the break
+    for (let i = 0; i < barkCount; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 6 + Math.random() * 15;
+      const s = 0.7 + Math.random() * 0.7;
+      addDebris(
+        this.treeAssets.barkShardGeo,
+        sp.trunkMat,
+        new THREE.Vector3(
+          snapLocal.x + Math.cos(ang) * 0.55,
+          snapLocal.y + (Math.random() - 0.3) * 1.5,
+          snapLocal.z + Math.sin(ang) * 0.55,
+        ),
+        new THREE.Vector3(s, s * (0.75 + Math.random() * 0.85), s),
+        new THREE.Vector3(
+          fwdX * 0.7 + Math.cos(ang) * spd,
+          5 + Math.random() * 12,
+          fwdZ * 0.7 + Math.sin(ang) * spd,
+        ),
+        new THREE.Vector3(
+          (Math.random() - 0.5) * 12,
+          (Math.random() - 0.5) * 12,
+          (Math.random() - 0.5) * 12,
+        ),
+        33,
+        0.95,
+        0.16,
+        2.3 + Math.random() * 1.1,
+        1.5,
+        0.2,
+      );
+    }
+
+    // Torn woody branches / twigs whipping off the canopy
+    for (let i = 0; i < branchCount; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 7 + Math.random() * 16;
+      const s = 0.75 + Math.random() * 0.75;
+      addDebris(
+        this.treeAssets.branchGeo,
+        sp.trunkMat,
+        new THREE.Vector3(
+          snapLocal.x + (Math.random() - 0.5) * 2.2,
+          impactY + (Math.random() - 0.1) * 2.8,
+          snapLocal.z + (Math.random() - 0.5) * 2.2,
+        ),
+        new THREE.Vector3(s, s * (0.85 + Math.random() * 0.65), s),
+        new THREE.Vector3(
+          fwdX * 0.65 + Math.cos(ang) * spd,
+          6 + Math.random() * 13,
+          fwdZ * 0.65 + Math.sin(ang) * spd,
+        ),
+        new THREE.Vector3(
+          (Math.random() - 0.5) * 10,
+          (Math.random() - 0.5) * 10,
+          (Math.random() - 0.5) * 10,
+        ),
+        31,
+        0.75,
+        0.22,
+        2.5 + Math.random() * 1.0,
+        0,
+        0.24,
+      );
+    }
+
+    // Fluttering leaf sprigs (pine/broadleaf) or full feathered torn palm fronds (palm)
+    for (let i = 0; i < leafCount; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 5 + Math.random() * 18;
+      const isPalm = species === 'palm' && i < 6;
+      const geo = isPalm ? this.treeAssets.frondBladeGeo : this.treeAssets.leafSprigGeo;
+      const mat = isPalm ? this.treeAssets.palmFrondMat : sprigMat;
+      const s = isPalm ? 0.8 + Math.random() * 0.45 : 0.7 + Math.random() * 0.95;
+      addDebris(
+        geo,
+        mat,
+        new THREE.Vector3(
+          snapLocal.x + (Math.random() - 0.5) * obs.radius * 1.4,
+          Math.max(impactY, snapLocal.y + 1.2) + Math.random() * 3.8,
+          snapLocal.z + (Math.random() - 0.5) * obs.radius * 1.4,
+        ),
+        new THREE.Vector3(s, s, s),
+        new THREE.Vector3(
+          fwdX * 0.55 + Math.cos(ang) * spd,
+          3.5 + Math.random() * 11,
+          fwdZ * 0.55 + Math.sin(ang) * spd,
+        ),
+        new THREE.Vector3(
+          (Math.random() - 0.5) * 6.5,
+          (Math.random() - 0.5) * 8.5,
+          (Math.random() - 0.5) * 6.5,
+        ),
+        isPalm ? 12.5 : 8.2,
+        isPalm ? 2.1 : 2.8,
+        0.05,
+        3.2 + Math.random() * 1.8,
+        isPalm ? 4.5 : 6.5,
+        0.18,
+      );
     }
 
     if (fromPlayer) {
-      this.sound.playExplosion(obs.kind === 'rock' ? 0.8 : 0.55);
-      this.cameraShakeAmp = Math.max(
-        this.cameraShakeAmp,
-        obs.kind === 'rock' ? 0.68 : 0.45,
-      );
+      const speedRatio = THREE.MathUtils.clamp(this.playerSpeed / this.activeTopSpeed, 0.25, 1);
+      this.sound.playTreeBreak(species, speedRatio);
+      this.cameraShakeAmp = Math.max(this.cameraShakeAmp, 0.48);
+      // Slight realistic speed scrub when punching through timber (never reversing)
+      this.playerSpeed = Math.max(12, this.playerSpeed * 0.88);
 
       if (this.mode !== 'multiplayer') {
-        const dmg = obs.kind === 'rock' ? 95 : 48;
-        this.killFeed =
-          obs.kind === 'rock'
-            ? `Crashed into Boulder — Rock Shattered (-${dmg} HP)`
-            : `Crashed through Tree — Timber Cleared (-${dmg} HP)`;
+        const dmg = species === 'broadleaf' ? 54 : species === 'pine' ? 48 : 38;
+        const speciesName =
+          species === 'palm' ? 'Palm Tree' : species === 'broadleaf' ? 'Oak Tree' : 'Pine Tree';
+        this.killFeed = `Snapped ${speciesName} — Timber Down (-${dmg} HP)`;
         this.killFeedTimer = 1.9;
         this.damagePlayer(dmg);
       }
+    } else {
+      this.sound.playTreeBreak(species, 0.7);
     }
   }
 
@@ -4256,6 +4377,95 @@ export class PlaneWarsEngine {
       (p.sprite.material as THREE.SpriteMaterial).opacity = (1 - t) * 0.85;
     }
 
+    // Update toppling snapped trees (hinge, accelerate under gravity, slam ground, settle & fade)
+    for (let i = this.fallingTrees.length - 1; i >= 0; i--) {
+      const ft = this.fallingTrees[i];
+      ft.age += dt;
+
+      if (!ft.groundHit) {
+        // Gravity torque accelerates tilt as trunk moves past vertical
+        ft.angVel += Math.sin(Math.min(Math.PI * 0.5, ft.angle + 0.14)) * 5.2 * dt;
+        ft.angle += ft.angVel * dt;
+
+        // Slight ballistic arc as the trunk kicks off the stump
+        ft.vel.y -= 26 * dt;
+        ft.group.position.addScaledVector(ft.vel, dt);
+        const dampXZ = Math.max(0.2, 1 - 1.4 * dt);
+        ft.vel.x *= dampXZ;
+        ft.vel.z *= dampXZ;
+
+        const groundAtBase = groundHeightAt(ft.group.position.x, ft.group.position.z);
+        if (ft.group.position.y < groundAtBase + 0.35) {
+          ft.group.position.y = groundAtBase + 0.35;
+          ft.vel.y = 0;
+          ft.vel.x *= 0.3;
+          ft.vel.z *= 0.3;
+        }
+
+        // Check if canopy/top has slammed into the hillside (axis x +Y = (-axis.z, 0, +axis.x))
+        const tipOffsetY = Math.cos(ft.angle) * ft.tipHeight;
+        const tipHoriz = Math.sin(ft.angle) * ft.tipHeight;
+        const tipDirX = -ft.axis.z;
+        const tipDirZ = ft.axis.x;
+        const tipGround = groundHeightAt(
+          ft.group.position.x + tipDirX * tipHoriz * 0.75,
+          ft.group.position.z + tipDirZ * tipHoriz * 0.75,
+        );
+        const tipWorldY = ft.group.position.y + tipOffsetY;
+
+        if (ft.angle >= ft.settleAngle || tipWorldY <= tipGround + 0.8) {
+          ft.groundHit = true;
+          ft.settleAngle = Math.min(ft.angle, ft.settleAngle);
+          ft.angVel = -Math.abs(ft.angVel) * 0.24;
+          ft.vel.set(0, 0, 0);
+
+          // Kick up impact dust & leaf cloud right where the crown slams the ground
+          const hitX = ft.group.position.x + tipDirX * tipHoriz * 0.65;
+          const hitZ = ft.group.position.z + tipDirZ * tipHoriz * 0.65;
+          const hitY = Math.max(groundHeightAt(hitX, hitZ) + 0.8, tipWorldY);
+          const dustCol = ft.species === 'palm' ? 0x86ab58 : 0x6b7f4f;
+          const burst = this.isSoftwareGl ? 2 : 4;
+          for (let k = 0; k < burst; k++) {
+            _v2.set(
+              hitX + (Math.random() - 0.5) * 4.2,
+              hitY + Math.random() * 1.4,
+              hitZ + (Math.random() - 0.5) * 4.2,
+            );
+            this.spawnSmokeTrail(_v2, k === 0 ? 0x9c8b70 : dustCol, 2.5);
+          }
+        }
+      } else {
+        // Short damped bounce on impact, then lie still on the terrain
+        if (ft.bounceCount < 2) {
+          ft.angle += ft.angVel * dt;
+          ft.angVel += (ft.settleAngle - ft.angle) * 28 * dt;
+          ft.angVel *= Math.max(0.2, 1 - 6.5 * dt);
+          if (Math.abs(ft.angle - ft.settleAngle) < 0.015 && Math.abs(ft.angVel) < 0.2) {
+            ft.angle = ft.settleAngle;
+            ft.angVel = 0;
+            ft.bounceCount = 2;
+          }
+        } else {
+          ft.restTime += dt;
+        }
+      }
+
+      ft.pivotQuat.setFromAxisAngle(ft.axis, ft.angle);
+      ft.group.quaternion.copy(ft.pivotQuat).multiply(ft.baseQuat);
+
+      // Keep resting timber visible for ~8 seconds, then gently settle into terrain & remove
+      if (ft.restTime > 8.0) {
+        const fadeT = (ft.restTime - 8.0) / 2.2;
+        if (fadeT >= 1) {
+          this.scene.remove(ft.group);
+          ft.crownMat?.dispose();
+          this.fallingTrees.splice(i, 1);
+          continue;
+        }
+        ft.group.position.y -= dt * 1.8;
+      }
+    }
+
     for (let i = this.debris.length - 1; i >= 0; i--) {
       const d = this.debris[i];
       d.life += dt;
@@ -4265,22 +4475,36 @@ export class PlaneWarsEngine {
         this.debris.splice(i, 1);
         continue;
       }
-      d.vel.y -= 32 * dt;
+      d.vel.y -= d.gravity * dt;
+      const damp = Math.max(0.1, 1 - d.drag * dt);
+      d.vel.x *= damp;
+      d.vel.z *= damp;
+      if (d.flutterAmp > 0) {
+        // Gentle aerodynamic side-to-side flutter for falling leaves & fronds
+        const sway = Math.sin(d.life * 5.8 + d.flutterPhase) * d.flutterAmp * dt;
+        d.vel.x += sway * Math.cos(d.flutterPhase);
+        d.vel.z += sway * Math.sin(d.flutterPhase);
+      }
       d.mesh.position.addScaledVector(d.vel, dt);
       const gy = groundHeightAt(d.mesh.position.x, d.mesh.position.z);
-      if (d.mesh.position.y < gy + 0.45) {
-        d.mesh.position.y = gy + 0.45;
+      if (d.mesh.position.y < gy + d.groundOffset) {
+        d.mesh.position.y = gy + d.groundOffset;
         if (d.vel.y < 0) {
-          d.vel.y = -d.vel.y * 0.35;
-          d.vel.x *= 0.72;
-          d.vel.z *= 0.72;
+          d.vel.y = -d.vel.y * d.bounce;
+          d.vel.x *= 0.58;
+          d.vel.z *= 0.58;
+          d.angVel.multiplyScalar(0.55);
+          if (Math.abs(d.vel.y) < 1.2) {
+            d.vel.y = 0;
+            d.angVel.multiplyScalar(0.2);
+          }
         }
       }
       d.mesh.rotation.x += d.angVel.x * dt;
       d.mesh.rotation.y += d.angVel.y * dt;
       d.mesh.rotation.z += d.angVel.z * dt;
-      if (t > 0.68) {
-        const shrink = Math.max(0.01, 1 - (t - 0.68) / 0.32);
+      if (t > 0.72) {
+        const shrink = Math.max(0.01, 1 - (t - 0.72) / 0.28);
         d.mesh.scale.copy(d.baseScale).multiplyScalar(shrink);
       }
     }
@@ -4540,11 +4764,6 @@ export class PlaneWarsEngine {
       defeatReason: this.defeatReason,
       kills: this.kills,
       accuracyPct,
-      abilityKind: this.currentSpec.abilityKind,
-      abilityName: this.currentSpec.abilityName,
-      abilityCooldown: Number(this.abilityCooldown.toFixed(1)),
-      abilityMaxCooldown: this.abilityMaxCooldown,
-      abilityActiveTimer: Number(this.abilityActiveTimer.toFixed(1)),
       multiplayer:
         this.mode === 'multiplayer'
           ? {
@@ -4844,11 +5063,10 @@ export class PlaneWarsEngine {
     this.bombGeo.dispose();
     this.bombMat.dispose();
     this.rockDebrisGeo.dispose();
-    this.woodDebrisGeo.dispose();
-    this.leafDebrisGeo.dispose();
     this.rockDebrisMat.dispose();
-    this.woodDebrisMat.dispose();
-    this.leafDebrisMat.dispose();
+    this.treeAssets?.dispose();
+    this.pineSprigMat?.dispose();
+    this.broadSprigMat?.dispose();
     this.glowTexture?.dispose();
     this.envRT?.dispose();
     this.sound.dispose();

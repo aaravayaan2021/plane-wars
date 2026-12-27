@@ -409,6 +409,78 @@ export class SoundEngine {
     noise.stop(now + dur);
   }
 
+  public playTreeBreak(
+    species: 'pine' | 'broadleaf' | 'palm' = 'pine',
+    impactSpeedRatio = 0.6,
+  ): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const intensity = Math.max(0.45, Math.min(1.15, 0.55 + impactSpeedRatio * 0.55));
+
+    // 1. Hollow trunk impact thump
+    const thump = ctx.createOscillator();
+    const thumpGain = ctx.createGain();
+    thump.type = 'triangle';
+    const baseHz = species === 'palm' ? 132 : species === 'broadleaf' ? 98 : 112;
+    thump.frequency.setValueAtTime(baseHz, now);
+    thump.frequency.exponentialRampToValueAtTime(34, now + 0.2);
+    thumpGain.gain.setValueAtTime(0.22 * intensity, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    thump.connect(thumpGain);
+    thumpGain.connect(ctx.destination);
+    thump.start(now);
+    thump.stop(now + 0.24);
+
+    // 2. Crisp multi-burst wood fiber snapping / splintering cracks
+    const crackOffsets = [0, 0.032, 0.068, 0.115];
+    crackOffsets.forEach((offset, idx) => {
+      const t = now + offset + Math.random() * 0.012;
+      const crack = ctx.createBufferSource();
+      crack.buffer = this.noiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      const freq =
+        (species === 'palm' ? 1250 : 920) + idx * 240 + Math.random() * 260;
+      bp.frequency.setValueAtTime(freq, t);
+      bp.frequency.exponentialRampToValueAtTime(freq * 0.48, t + 0.075);
+      bp.Q.setValueAtTime(1.8 + idx * 0.4, t);
+
+      const cGain = ctx.createGain();
+      const peak = (idx === 0 ? 0.24 : 0.15 - idx * 0.022) * intensity;
+      cGain.gain.setValueAtTime(0.001, t);
+      cGain.gain.linearRampToValueAtTime(peak, t + 0.005);
+      cGain.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+
+      crack.connect(bp);
+      bp.connect(cGain);
+      cGain.connect(ctx.destination);
+      crack.start(t);
+      crack.stop(t + 0.1);
+    });
+
+    // 3. Foliage / canopy whip rustle whoosh
+    const rustle = ctx.createBufferSource();
+    rustle.buffer = this.noiseBuffer;
+    const rFilter = ctx.createBiquadFilter();
+    rFilter.type = 'bandpass';
+    rFilter.frequency.setValueAtTime(species === 'palm' ? 2800 : 2100, now + 0.02);
+    rFilter.frequency.exponentialRampToValueAtTime(680, now + 0.48);
+    rFilter.Q.setValueAtTime(0.75, now + 0.02);
+
+    const rGain = ctx.createGain();
+    rGain.gain.setValueAtTime(0.001, now + 0.015);
+    rGain.gain.linearRampToValueAtTime(0.14 * intensity, now + 0.06);
+    rGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+
+    rustle.connect(rFilter);
+    rFilter.connect(rGain);
+    rGain.connect(ctx.destination);
+    rustle.start(now + 0.015);
+    rustle.stop(now + 0.52);
+  }
+
   public playSonicBoom(): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;

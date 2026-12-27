@@ -73,11 +73,6 @@ const INITIAL_HUD: HudState = {
   defeatReason: null,
   kills: 0,
   accuracyPct: 0,
-  abilityKind: DEFAULT_SPEC.abilityKind,
-  abilityName: DEFAULT_SPEC.abilityName,
-  abilityCooldown: 0,
-  abilityMaxCooldown: DEFAULT_SPEC.abilityCooldownSec,
-  abilityActiveTimer: 0,
   multiplayer: null,
 };
 
@@ -181,10 +176,6 @@ export default function App() {
     engineRef.current?.triggerMissile();
   }, []);
 
-  const handleTriggerAbility = useCallback(() => {
-    engineRef.current?.triggerAbility();
-  }, []);
-
   const handlePreviewAircraft = useCallback((aircraftClass: AircraftClass) => {
     engineRef.current?.previewAircraft(aircraftClass);
   }, []);
@@ -220,7 +211,6 @@ export default function App() {
         onTogglePause={handleTogglePause}
         onToggleCockpit={handleToggleCockpit}
         onTriggerMissile={handleTriggerMissile}
-        onTriggerAbility={handleTriggerAbility}
         onPreviewAircraft={handlePreviewAircraft}
         onVirtualKey={handleVirtualKey}
         onJoystick={handleJoystick}
